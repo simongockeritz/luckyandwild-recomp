@@ -4,7 +4,7 @@
 
 A static recompilation of Namco's 1993 arcade game **Lucky & Wild** (Namco System 2) for Windows PC.
 The game's 68000 program is translated from your own ROM into C and compiled into a native Windows
-program, with resolution scaling up to 4K, a GPU or CPU renderer, keyboard, mouse, Sinden lightgun,
+program, with resolution scaling up to 4K, true widescreen, smooth motion at high frame rates, RetroArch Shaders, a GPU or CPU renderer, keyboard, mouse, Sinden lightgun,
 controller and racing wheel support.
 
 > **Status: playable.** The whole game has been played through in 1 player mode with a Sinden lightgun
