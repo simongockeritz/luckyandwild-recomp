@@ -176,7 +176,7 @@ To turn it on:
 
 | Option | What it does | At first |
 |---|---|---|
-| HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones a little too | Off |
+| HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter and the middle tones somewhat | Off |
 | HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less |
 | HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
 | HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
