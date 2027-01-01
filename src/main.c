@@ -524,16 +524,19 @@ static void compute_game_rect(void)
 
 /* OpenGL with all that is in it.  While HDR is on, it has to outlive a restart of the graphics driver: then it must be made so that
    it can tell, or the driver ends the game.  Without HDR nothing is different from what it was before there was HDR */
-static bool gl_tells;
+static bool gl_tells; static Uint32 gl_made;        /* when */
 static bool gl_start(bool tell)
 {
+    static bool can_tell;
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, tell ? SDL_GL_CONTEXT_RESET_LOSE_CONTEXT : SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
     glctx = SDL_GL_CreateContext(win); gl_tells = tell;
-    if (!glctx && tell) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION); glctx = SDL_GL_CreateContext(win); }
+    if (glctx && tell) can_tell = true;
+    if (!glctx && tell && !can_tell) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION); glctx = SDL_GL_CreateContext(win); }
     if (!glctx || !lwgl_load(SDL_GL_GetProcAddress) || !glp_init()) {
         if (glctx) SDL_GL_DeleteContext(glctx);
         glctx = NULL; return false;
     }
+    gl_made = SDL_GetTicks();
     SDL_GL_SetSwapInterval(cfg.vsync ? 1 : 0);
     gpu_ok = lw_gpu_init(&roms) != 0;
     if (!gpu_ok) fprintf(stderr, "GPU renderer unavailable: %s\n", lw_gpu_error());
@@ -541,13 +544,13 @@ static bool gl_start(bool tell)
     return true;
 }
 
-/* OpenGL once more, when HDR is turned on in the menu or after a restart of the graphics driver (gone: how many within a minute).  If it is
-   not there yet, the game waits and tries again */
+/* OpenGL once more, when HDR is turned on in the menu (gone = 0), or after a restart of the graphics driver (see driver_restarted).  If it is not
+   there yet, the game waits and tries again */
 static void gl_again(int gone)
 {
     if (glctx) {
-        if (gone) hdr_lost(gone > 2); else hdr_close();
-        shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
+        if (gone) hdr_lost(gone); else hdr_close();
+        shd_lost(gone != 0, gone > 0); SDL_GL_DeleteContext(glctx); glctx = NULL;
     }
     gpu_tex = cpu_tex = 0;
     if (!gl_start(cfg.hdr != HDR_OFF)) return;
@@ -577,14 +580,21 @@ static int hdr_peak(void)
    without HDR */
 static void driver_restarted(void)
 {
-    static Uint32 first; static int count;
-    if (!count || SDL_GetTicks() - first > 60000) { first = SDL_GetTicks(); count = 0; }
-    if (++count > 3) {
-        error_box("The graphics driver was restarted four times within a minute.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
-        quit = true; return;
+    static Uint32 first; static int count, again;
+    save_nvram();                                                           /* who knows whether the driver lets the game go on */
+    for (int i = 0; i < 30 && lwgl_resetting(); i++) SDL_Delay(100);        /* until it is over */
+    /* A graphics card that hangs has two seconds before Windows restarts its driver.  So if OpenGL is gone again sooner, it is still the same restart */
+    bool same = count && SDL_GetTicks() - gl_made < 2000 && ++again < 20;
+    if (!same) {
+        again = 0;
+        if (!count || SDL_GetTicks() - first > 60000) { first = SDL_GetTicks(); count = 0; }
+        if (++count > 3) {
+            error_box("The graphics driver was restarted four times within a minute.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
+            quit = true; return;
+        }
+        if (count == 3 && shader) { snprintf(cfg.shader, sizeof cfg.shader, "off"); save_settings(); osd("Shader is Off: the graphics driver was restarted three times"); osd_until += 5000; }
     }
-    if (count == 3 && shader) { snprintf(cfg.shader, sizeof cfg.shader, "off"); save_settings(); osd("Shader is Off: the graphics driver was restarted three times"); osd_until += 5000; }
-    gl_again(count);
+    gl_again(same ? -1 : count);
 }
 
 /* in every turn of the main loop: HDR begins and ends here */
@@ -1302,7 +1312,7 @@ int main(int argc, char **argv)
     save_nvram();
     save_settings();
     if (audio_dev) SDL_CloseAudioDevice(audio_dev);
-    if (!lwgl_lost()) { hdr_close(); shd_close(); }
+    if (glctx && !lwgl_lost()) { hdr_close(); shd_close(); }
     SDL_Quit();
     return 0;
 }

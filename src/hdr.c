@@ -262,8 +262,13 @@ static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(w, msg, wp, lp);
 }
 
+static bool card_gone;
+bool hdr_card_gone(void) { bool gone = card_gone; card_gone = false; return gone; }
+
 static void stop(void)
 {
+    /* nothing of OpenGL's may be touched any more when it is gone, not even to delete it: the driver may crash */
+    if (lwgl_lost() || (device && FAILED(ID3D11Device_GetDeviceRemovedReason(device)))) { card_gone = true; locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; }
     free_shared();
     if (gl_fbo) { glDeleteFramebuffers(1, &gl_fbo); gl_fbo = 0; }
     if (share) { share_close(share); share = NULL; }
@@ -352,6 +357,7 @@ bool hdr_update(void *window, bool want)
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
         if (now - since > 10000) errors = naps = restarts = 0;
+        if (asleep) errors = 0;         /* it had worked */
         look_again = now + 500; try_again = next_try(now);
     }
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
@@ -382,8 +388,6 @@ bool hdr_update(void *window, bool want)
 }
 
 /* ---- the picture ---- */
-static bool card_gone;
-bool hdr_card_gone(void) { bool gone = card_gone; card_gone = false; return gone; }
 static void broke(void) { broken = true; if (FAILED(ID3D11Device_GetDeviceRemovedReason(device))) card_gone = true; }
 
 unsigned hdr_begin(int w, int h)
@@ -409,10 +413,10 @@ bool hdr_show(const hdr_settings *s, bool vsync)
     if (!wait_for_room(16)) {
         /* The screen is off, or the graphics card is gone.  Another picture would only wait behind the last one, and up to 64 of them would
            come first when the screen is back.  So this one is left out, and the game goes on at about its own speed.  If it takes long,
-           OpenGL has a try */
+           OpenGL has a try, but not before Windows would have restarted a graphics card that hangs: that takes two seconds */
         HRESULT gone = ID3D11Device_GetDeviceRemovedReason(device);
         if (FAILED(gone)) { failed("the graphics driver was restarted", gone); broken = card_gone = true; }
-        else if (GetTickCount64() - shown > 1000) broken = asleep = !fail("HDR does not work: the screen takes no picture");
+        else if (GetTickCount64() - shown > 3000) broken = asleep = !fail("HDR does not work: the screen takes no picture");
         return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glFlush();
@@ -442,13 +446,13 @@ bool hdr_show(const hdr_settings *s, bool vsync)
 
 void hdr_swapped(void) { if (cover && !running) stop(); }
 void hdr_close(void) { stop(); }
-void hdr_lost(bool often)
+void hdr_lost(int count)
 {
     /* twice in a row soon after HDR has begun: then it is the reason */
-    restarts = GetTickCount64() - since < 10000 ? restarts + 1 : 0; since = 0;
-    if (restarts > 1 || often) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
-    /* nothing of OpenGL's may be touched any more, not even to delete it: the driver may crash */
-    locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop();
+    if (since && count > 0) restarts = GetTickCount64() - since < 10000 ? restarts + 1 : 0;
+    since = 0;
+    if (restarts > 1 || count > 2) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
+    locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop(); card_gone = false;
 }
 
 /* ---- the look ---- */
@@ -584,5 +588,5 @@ bool hdr_show(const hdr_settings *s, bool vsync) { (void)s; (void)vsync; return 
 void hdr_swapped(void) {}
 void hdr_close(void) {}
 bool hdr_card_gone(void) { return false; }
-void hdr_lost(bool often) { (void)often; }
+void hdr_lost(int count) { (void)count; }
 #endif

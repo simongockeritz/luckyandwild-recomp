@@ -173,7 +173,8 @@ LWGL_FUNCS(LWGL_DECL)
 
 /* returns 0 if any function is missing */
 int lwgl_load(void *(*getproc)(const char *name));
-/* the graphics driver was restarted, and everything in OpenGL is gone.  Only a context that was made to tell knows */
+/* the graphics driver was restarted, and everything in OpenGL is gone.  Only a context that was made to tell knows.  resetting: it is not over yet */
 int lwgl_lost(void);
+int lwgl_resetting(void);
 
 #endif

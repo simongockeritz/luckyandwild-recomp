@@ -397,10 +397,10 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     return bad ? 0 : out.tex;
 }
 
-void shd_lost(bool gone)
+void shd_lost(bool gone, bool blame)
 {
     if (gone) {
-        chain = NULL; loaded[0] = 0; restarted = newest[0] != 0;
+        chain = NULL; loaded[0] = 0; restarted = blame && newest[0];
         if (restarted) snprintf(suspect, sizeof suspect, "%s", newest);
     } else unload();
     hd = out = (struct picture){ 0 }; hd_prog = hd_vao = fbo = 0;

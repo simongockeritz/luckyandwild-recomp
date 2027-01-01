@@ -4,7 +4,8 @@
 LWGL_FUNCS(LWGL_DEF)
 #undef LWGL_DEF
 static GLenum (LWGL_APIENTRY *reset_status)(void); static int lost;
-int lwgl_lost(void) { if (reset_status && reset_status() != GL_NO_ERROR) lost = 1; return lost; }       /* the driver may say it only once */
+int lwgl_resetting(void) { if (!reset_status || reset_status() == GL_NO_ERROR) return 0; lost = 1; return 1; }
+int lwgl_lost(void) { lwgl_resetting(); return lost; }       /* the driver may say it only once */
 int lwgl_load(void *(*getproc)(const char *name))
 {
     int ok = 1; lost = 0;
