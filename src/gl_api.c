@@ -3,11 +3,11 @@
 #define LWGL_DEF(ret, name, args) PFN_##name lw_##name;
 LWGL_FUNCS(LWGL_DEF)
 #undef LWGL_DEF
-static GLenum (LWGL_APIENTRY *reset_status)(void);
-int lwgl_lost(void) { return reset_status && reset_status() != GL_NO_ERROR; }
+static GLenum (LWGL_APIENTRY *reset_status)(void); static int lost;
+int lwgl_lost(void) { if (reset_status && reset_status() != GL_NO_ERROR) lost = 1; return lost; }       /* the driver may say it only once */
 int lwgl_load(void *(*getproc)(const char *name))
 {
-    int ok = 1;
+    int ok = 1; lost = 0;
 #define LWGL_GET(ret, name, args) lw_##name = (PFN_##name)getproc(#name); if (!lw_##name) ok = 0;
     LWGL_FUNCS(LWGL_GET)
 #undef LWGL_GET

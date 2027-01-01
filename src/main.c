@@ -542,7 +542,11 @@ static bool gl_start(bool tell)
    waits and tries again */
 static void gl_again(void)
 {
-    if (glctx) { hdr_close(); shd_lost(lwgl_lost()); SDL_GL_DeleteContext(glctx); glctx = NULL; }
+    if (glctx) {
+        bool gone = lwgl_lost();
+        if (gone) hdr_lost(); else hdr_close();
+        shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
+    }
     gpu_tex = cpu_tex = 0;
     if (!gl_start(cfg.hdr != HDR_OFF)) return;
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);

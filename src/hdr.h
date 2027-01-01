@@ -32,5 +32,6 @@ bool hdr_show(const hdr_settings *s, bool vsync);
 
 void hdr_swapped(void);             /* OpenGL has shown a picture in the window: an HDR picture that still covers it can go */
 void hdr_close(void);
+void hdr_lost(void);                /* instead of hdr_close after a restart of the graphics driver: OpenGL is gone */
 
 #endif
