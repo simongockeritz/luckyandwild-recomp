@@ -1220,7 +1220,7 @@ int main(int argc, char **argv)
         }
 
         sync_hdr();
-        if (quit) break;
+        if (quit && lwgl_lost()) break;
         if (use_gl && !glctx) {                         /* the graphics driver is still restarting */
             static Uint32 gone; if (!gone) gone = SDL_GetTicks();
             SDL_Delay(200); gl_again(0);
