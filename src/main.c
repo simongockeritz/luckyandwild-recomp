@@ -704,17 +704,22 @@ static void audio_open(void)
 static double frame_interval_est = 1.0 / LW_FPS;   /* real seconds per emulated frame */
 static double queue_ema = -1;
 
-static void audio_push(void)
+static void audio_push(bool catching_up)
 {
     if (!audio_dev) { s16 tmp[4096 * 2]; while (lw_sound_pull(tmp, 4096) > 0) {} return; }
     static s16 buf[8192 * 2];
-    int n;
+    double target = 48000.0 * 0.06;                     /* ~60 ms of audio queued */
+    int n = lw_sound_buffered();
+    if (n > 0 && n < target && !catching_up && !SDL_GetQueuedAudioSize(audio_dev)) {
+        /* At the start, after a pause or after a long stop there is nothing left.  Silence comes first then, or every
+           picture that is a little late would leave a gap until the correction below has filled the queue */
+        memset(buf, 0, sizeof buf); SDL_QueueAudio(audio_dev, buf, (Uint32)(target - n) * 4); queue_ema = -1;
+    }
     while ((n = lw_sound_pull(buf, 8192)) > 0) SDL_QueueAudio(audio_dev, buf, (Uint32)(n * 4));
     /* The game's audio is generated at a constant rate that matches how fast frames are
        really shown; only a very slow, tiny correction absorbs clock drift so the pitch
        never wobbles. */
     double queued = SDL_GetQueuedAudioSize(audio_dev) / 4.0;
-    double target = 48000.0 * 0.06;                     /* ~60 ms of audio queued */
     if (queued > 48000.0 * 0.5) { SDL_ClearQueuedAudio(audio_dev); queued = 0; queue_ema = -1; }
     if (queue_ema < 0) queue_ema = queued;
     queue_ema += (queued - queue_ema) * 0.01;
@@ -1097,13 +1102,20 @@ int main(int argc, char **argv)
             for (; steps > 0; steps--) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); new_frame = true; }
             static Uint32 last_stop; if (SDL_GetTicks() - last_stop > 200) { dev_rumble_stop(); last_stop = SDL_GetTicks(); }
         }
-        /* how much real time one emulated frame takes, for the audio rate */
+        /* How much real time one emulated frame takes, for the audio rate.  The first pictures do not count: they are slow, above all
+           with a shader, and the sound would come out far too long and overflow the queue */
+        bool catching_up = false;
         if (lockstep || paced) {
-            static double ema = 0;
-            if (dt > 0.005 && dt < 0.05) ema = ema ? ema + (dt - ema) * 0.02 : dt;
-            frame_interval_est = ema ? ema : 1.0 / refresh;
+            static double ema; static int start, slow; double usual = paced ? frame_time : 1.0 / refresh;
+            /* paced: after a late picture the next ones follow without a wait, until that is made up for */
+            catching_up = paced && frame_interval_est < frame_time * 1.01 && dt > frame_time * 1.5 && dt < frame_time * 4;
+            if (!ema) ema = usual;
+            slow = dt > ema * 1.08 ? slow + 1 : 0;              /* many in a row: this PC is too slow */
+            if (start < 30) start++;
+            else if (dt > (paced ? 0 : 0.005) && dt < 0.05) ema += (dt - ema) * (slow < 8 ? 0.02 : 0.2);
+            frame_interval_est = paced && ema < usual * 1.001 ? usual : ema;
         } else frame_interval_est = 1.0 / LW_FPS;
-        audio_push();
+        audio_push(catching_up);
         present();
 
         fps_t += dt; fps_n += run ? frames_to_run : 0;
