@@ -12,7 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define BLACK_PEN 0x2000
+#define PEN_BLACK 0x2000       /* not BLACK_PEN: windows.h has one of its own, and from there on that one counted */
 
 static int S = 1;              /* scale factor */
 static int M;                  /* 16:9: extra native columns on each side of the output (0 at 4:3) */
@@ -439,7 +439,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
     widen_window(&cminx, &cmaxx);
     bool visible = yn >= cminy && yn <= cmaxy && cminx <= cmaxx;
-    u32 black = palette_rgb[BLACK_PEN];
+    u32 black = palette_rgb[PEN_BLACK];
     if (!visible) {
         for (int Y = Y0; Y < Y1; Y++) { u32 *out = frame + (size_t)Y * OW; for (int X = 0; X < OW; X++) out[X] = black; }
         return;
@@ -461,7 +461,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
 
     for (int Y = Y0; Y < Y1; Y++) {
         u16 *pen = rb->pen + M * S; u8 *pri = rb->pri + M * S;
-        for (int X = 0; X < OW; X++) { rb->pen[X] = BLACK_PEN; rb->pri[X] = 0; }
+        for (int X = 0; X < OW; X++) { rb->pen[X] = PEN_BLACK; rb->pri[X] = 0; }
         for (int k = 0; k < ni; k++) {
             layer_item *it = &items[k];
             if (it->kind == 0) {
@@ -489,7 +489,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
             }
         }
         u32 *out = frame + (size_t)Y * OW;
-        for (int X = 0; X < OW; X++) { u16 pn = rb->pen[X]; out[X] = palette_rgb[pn >= BLACK_PEN ? BLACK_PEN : pn]; }
+        for (int X = 0; X < OW; X++) { u16 pn = rb->pen[X]; out[X] = palette_rgb[pn >= PEN_BLACK ? PEN_BLACK : pn]; }
     }
 }
 
@@ -758,7 +758,7 @@ static void update_palette(lw_machine *m)
 {
     for (int i = 0; i < 0x2000; i++)
         palette_rgb[i] = 0xff000000u | (u32)m->v.pal_r[i] << 16 | (u32)m->v.pal_g[i] << 8 | m->v.pal_b[i];
-    palette_rgb[BLACK_PEN] = 0xff000000u;
+    palette_rgb[PEN_BLACK] = 0xff000000u;
 }
 
 void lw_video_begin_frame(lw_machine *m)
