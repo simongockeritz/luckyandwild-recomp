@@ -177,7 +177,7 @@ To turn it on:
 | Option | What it does | At first |
 |---|---|---|
 | HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones brighter too | Off |
-| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less |
+| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less, but at least 400 |
 | HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
 | HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
 | HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
@@ -186,8 +186,10 @@ The other four are only there while HDR is not Off. Menu, texts and the Sinden b
 neither are the white flashes at every hit and when the windscreen breaks.
 
 - **If HDR cannot work**, you see the normal picture, and the menu says why: it is off in Windows, the screen has no HDR, or there is
-  an error. Your choice stays, and HDR starts by itself as soon as it can. Only if HDR ended the game while it started, the next
-  start is without it, until you choose it again.
+  an error. Your choice stays, and HDR comes back by itself. Only after a minute of errors it waits until something changes, for
+  example until the window comes to the front again.
+- If HDR ended the game while it started, or twice in a row made the graphics driver restart, it waits until you set it to Off and
+  on again, also after the next start.
 - It needs Windows 10 or 11 and a graphics driver that lets OpenGL and Direct3D share a picture. It was tested with an NVIDIA
   graphics card only.
 - With HDR: Off the picture goes to the screen as it always did.

@@ -171,9 +171,9 @@ LWGL_FUNCS(LWGL_DECL)
 #define glGetString lw_glGetString
 #endif
 
-/* returns 0 if any function is missing */
-int lwgl_load(void *(*getproc)(const char *name));
-/* the graphics driver was restarted, and everything in OpenGL is gone.  Only a context that was made to tell knows.  resetting: it is not over yet */
+/* returns 0 if any function is missing.  tells: this OpenGL was made so that it tells of a restart of the graphics driver */
+int lwgl_load(void *(*getproc)(const char *name), int tells);
+/* the graphics driver was restarted, and everything in OpenGL is gone.  resetting: it is not over yet */
 int lwgl_lost(void);
 int lwgl_resetting(void);
 

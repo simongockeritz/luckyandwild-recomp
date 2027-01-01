@@ -72,7 +72,7 @@ typedef struct {
     int shader_picture;     /* what it gets: 0 = Arcade, 1 = HD */
     int screen_curve;       /* flat or curved, for the shaders that can do both */
     int hdr;                /* HDR_OFF, HDR_SUBTLE, HDR_STRONG */
-    int hdr_peak;           /* nits, 0 = 1000, or the screen's own peak if that is lower */
+    int hdr_peak;           /* nits, 0 = 1000, or the screen's own peak if that is lower, but at least 400 */
     int hdr_paper;          /* nits */
     int hdr_contrast;       /* 0-10 */
     int hdr_wide;           /* the game's colours are P3, not sRGB */
@@ -159,7 +159,7 @@ static void save_settings(void)
     fprintf(f, "aspect=%d\nsmooth=%d\nvsync=%d\nshow_fps=%d\n", cfg.aspect, cfg.smooth, cfg.vsync, cfg.show_fps);
     fprintf(f, "; shader: off, a preset (pick it with F1), or a .slangp file in the shaders folder\nshader=%s\n", cfg.shader);
     fprintf(f, "; shader_picture: 0 = Arcade (288x224, at 16:9 384x224), 1 = HD (five times as wide)\nshader_picture=%d\n; screen_curve: 1 = curved screen (not for light guns)\nscreen_curve=%d\n", cfg.shader_picture, cfg.screen_curve);
-    fprintf(f, "; hdr: 0 = off, 1 = subtle, 2 = strong, on a screen with HDR that is on in Windows\nhdr=%d\n; hdr_peak, hdr_paper (white): in nits.  hdr_peak 0 = 1000, or the screen's own peak if that is lower\nhdr_peak=%d\nhdr_paper=%d\n", cfg.hdr, cfg.hdr_peak, cfg.hdr_paper);
+    fprintf(f, "; hdr: 0 = off, 1 = subtle, 2 = strong, on a screen with HDR that is on in Windows\nhdr=%d\n; hdr_peak, hdr_paper (white): in nits.  hdr_peak 0 = 1000, or the screen's own peak if that is lower, but at least 400\nhdr_peak=%d\nhdr_paper=%d\n", cfg.hdr, cfg.hdr_peak, cfg.hdr_paper);
     fprintf(f, "; hdr_contrast: 0-10.  hdr_wide: 1 = more colourful, the game's colours are read as P3\nhdr_contrast=%d\nhdr_wide=%d\n", cfg.hdr_contrast, cfg.hdr_wide);
     fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame (for G-Sync / FreeSync displays). The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
     fprintf(f, "[audio]\nvolume=%d\nmute_unfocused=%d\npause_unfocused=%d\n", cfg.volume, cfg.mute_unfocused, cfg.pause_unfocused);
@@ -405,23 +405,31 @@ static void next_slot(int dir)
 static int shader;                  /* the one in use.  0 = Off, also while the one in the settings does not work */
 static bool shader_failed;
 static Uint32 shader_due;           /* when to load the one picked in the menu: not while the player is still going through the list */
+static Uint32 shader_began;         /* when it was loaded in this OpenGL, or 0 */
+
+/* After a restart of the graphics driver everything comes back one by one: first the bare picture, then the shader, and HDR last.  So if one of them
+   makes the driver restart once more, it is clear which one */
+#define SHADER_BACK 2500            /* ms */
+#define HDR_BACK 6000
+static Uint32 gl_back;              /* when OpenGL came back, or 0 */
+static bool just_back(Uint32 ms) { return gl_back && SDL_GetTicks() - gl_back < ms; }
 
 static void use_shader(void)
 {
-    if (use_gl && !glctx) { shader_due = 0; return; }       /* gl_again does it */
-    int i = shd_find(cfg.shader);
-    shader_due = 0; shader_failed = !shd_load(i, cfg.screen_curve);
-    shader = shader_failed ? 0 : i;
+    if (use_gl && (!glctx || lwgl_lost() || just_back(SHADER_BACK))) return;        /* shader_due has it done later: gl_again */
+    int i = shd_find(cfg.shader); bool ok = shd_load(i, cfg.screen_curve);
+    shader_due = 0; shader_began = SDL_GetTicks();
+    shader = ok ? i : 0; shader_failed = !ok && !lwgl_lost();       /* if OpenGL was lost meanwhile, the shader did nothing wrong */
 }
 
-/* one that does not work does not stay in the settings */
-static void drop_failed_shader(void)
+/* it does not stay in the settings */
+static void shader_off(const char *why)
 {
-    if (!shader_failed) return;
-    osd("Shader is Off: %s", shd_problem()); osd_until += 5000;
+    osd("Shader is Off: %s", why); osd_until += 5000;
     snprintf(cfg.shader, sizeof cfg.shader, "off"); shader_failed = false; shader = 0;
     save_settings();
 }
+static void drop_failed_shader(void) { if (shader_failed) shader_off(shd_problem()); }
 
 static int own_scale(void) { return cfg.internal_scale > 0 ? cfg.internal_scale : auto_scale; }
 static bool shader_hd(void) { return cfg.shader_picture && !shd_arcade_only(shader); }
@@ -524,7 +532,7 @@ static void compute_game_rect(void)
 
 /* OpenGL with all that is in it.  While HDR is on, it has to outlive a restart of the graphics driver: then it must be made so that
    it can tell, or the driver ends the game.  Without HDR nothing is different from what it was before there was HDR */
-static bool gl_tells; static Uint32 gl_made;        /* when */
+static bool gl_tells;
 static bool gl_start(bool tell)
 {
     static bool can_tell;
@@ -532,11 +540,10 @@ static bool gl_start(bool tell)
     glctx = SDL_GL_CreateContext(win); gl_tells = tell;
     if (glctx && tell) can_tell = true;
     if (!glctx && tell && !can_tell) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION); glctx = SDL_GL_CreateContext(win); }
-    if (!glctx || !lwgl_load(SDL_GL_GetProcAddress) || !glp_init()) {
+    if (!glctx || !lwgl_load(SDL_GL_GetProcAddress, tell) || !glp_init()) {
         if (glctx) SDL_GL_DeleteContext(glctx);
         glctx = NULL; return false;
     }
-    gl_made = SDL_GetTicks();
     SDL_GL_SetSwapInterval(cfg.vsync ? 1 : 0);
     gpu_ok = lw_gpu_init(&roms) != 0;
     if (!gpu_ok) fprintf(stderr, "GPU renderer unavailable: %s\n", lw_gpu_error());
@@ -544,19 +551,20 @@ static bool gl_start(bool tell)
     return true;
 }
 
-/* OpenGL once more, when HDR is turned on in the menu (gone = 0), or after a restart of the graphics driver (see driver_restarted).  If it is not
-   there yet, the game waits and tries again */
-static void gl_again(int gone)
+/* OpenGL once more, when HDR is turned on in the menu or after a restart of the graphics driver (gone).  If it is not there yet, the main loop
+   tries again */
+static void gl_again(bool gone)
 {
+    static bool restarted; if (gone) restarted = true;
     if (glctx) {
-        if (gone) hdr_lost(gone); else hdr_close();
-        shd_lost(gone != 0, gone > 0); SDL_GL_DeleteContext(glctx); glctx = NULL;
+        if (!gone) hdr_close();
+        shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
     }
-    gpu_tex = cpu_tex = 0;
-    if (!gl_start(cfg.hdr != HDR_OFF)) return;
+    gpu_tex = cpu_tex = 0; shader = 0; shader_began = 0;
+    if (!gl_start(true)) return;                /* also if HDR is Off by now: the same restart may take this one away too */
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);
-    use_shader();
-    if (shader_failed && shd_hung() && !menu_open) drop_failed_shader();        /* with the menu open, close_menu does it */
+    if (restarted) { restarted = false; gl_back = SDL_GetTicks(); shader_due = gl_back + SHADER_BACK; }
+    else use_shader();
 }
 
 static void *window_handle(void)
@@ -575,26 +583,32 @@ static int hdr_peak(void)
     return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[0] ? peaks[0] : can;
 }
 
-/* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute.  So after
-   the third one it goes on without shader and HDR, which are most likely to blame, and the fourth one ends the game, as the driver itself does
-   without HDR */
+/* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute.  So
+   the one to blame is turned off: a shader that had just begun, or HDR if it had just begun twice in a row (hdr_lost).  After the third restart
+   within ten minutes both are off, and the fourth one ends the game, as the driver itself does without HDR */
 static void driver_restarted(void)
 {
     static Uint32 first; static int count, again;
+    Uint32 now = SDL_GetTicks(); bool shader_new = shader_began && now - shader_began < 10000;
+    /* Only the bare picture is back, and for less than the two seconds that Windows gives a graphics card that hangs: it is still the same restart */
+    bool same = just_back(2000) && ++again < 20;
     save_nvram();                                                           /* who knows whether the driver lets the game go on */
-    for (int i = 0; i < 30 && lwgl_resetting(); i++) SDL_Delay(100);        /* until it is over */
-    /* A graphics card that hangs has two seconds before Windows restarts its driver.  So if OpenGL is gone again sooner, it is still the same restart */
-    bool same = count && SDL_GetTicks() - gl_made < 2000 && ++again < 20;
     if (!same) {
         again = 0;
-        if (!count || SDL_GetTicks() - first > 60000) { first = SDL_GetTicks(); count = 0; }
+        if (!count || now - first > 600000) { first = now; count = 0; }
         if (++count > 3) {
-            error_box("The graphics driver was restarted four times within a minute.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
+            error_box("The graphics driver was restarted four times within ten minutes.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
             quit = true; return;
         }
-        if (count == 3 && shader) { snprintf(cfg.shader, sizeof cfg.shader, "off"); save_settings(); osd("Shader is Off: the graphics driver was restarted three times"); osd_until += 5000; }
     }
-    gl_again(same ? -1 : count);
+    bool third = !same && count == 3, hdr_new = hdr_lost(third);
+    if (strcmp(cfg.shader, "off") && (third || (shader_new && !hdr_new))) {
+        char why[120]; int i = shd_find(cfg.shader);
+        snprintf(why, sizeof why, "%.40s made the graphics driver restart", i > 0 ? shd_name(i) : "it");
+        shader_off(third ? "the graphics driver was restarted three times" : why);
+    }
+    for (int i = 0; i < 30 && lwgl_resetting(); i++) SDL_Delay(100);        /* until it is over */
+    gl_again(true);
 }
 
 /* in every turn of the main loop: HDR begins and ends here */
@@ -602,8 +616,8 @@ static void sync_hdr(void)
 {
     static Uint32 last;
     bool want = cfg.hdr != HDR_OFF, was = hdr_on;
-    if (use_gl && want && !gl_tells) gl_again(0);
-    hdr_on = glctx || !use_gl ? hdr_update(use_gl ? window_handle() : NULL, want) : false;
+    if (use_gl && want && !gl_tells) gl_again(false);
+    hdr_on = use_gl && (!glctx || (want && just_back(HDR_BACK))) ? false : hdr_update(use_gl ? window_handle() : NULL, want);
     /* asked also after HDR was turned off again: this OpenGL stays, and the driver does not end the game then */
     if (glctx && gl_tells && ((was && !hdr_on) || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost() | hdr_card_gone()) driver_restarted(); }
 }
@@ -733,7 +747,7 @@ static void menu_change(int i, int dir)
     case M_ASPECT: cfg.aspect = (cfg.aspect + 4 + dir) % 4; break;
     case M_SMOOTH: cfg.smooth = !cfg.smooth; break;
     case M_SHADER: { int k = shd_count(), at = shd_find(cfg.shader); snprintf(cfg.shader, sizeof cfg.shader, "%s", shd_id(((at < 0 ? 0 : at) + k + dir) % k));
-        shader_failed = false; shader_due = SDL_GetTicks() + 200; break; }
+        shader_failed = false; shader_due = SDL_GetTicks() + 200; shader_began = 0; break; }
     case M_SHPIC: cfg.shader_picture = !cfg.shader_picture; break;
     case M_CURVE: if (!shd_own(shd_find(cfg.shader))) { cfg.screen_curve = !cfg.screen_curve; use_shader(); } break;
     case M_HDR: cfg.hdr = (cfg.hdr + 3 + dir) % 3; break;
@@ -1220,10 +1234,10 @@ int main(int argc, char **argv)
         }
 
         sync_hdr();
-        if (quit && lwgl_lost()) break;
+        if (quit && use_gl && (!glctx || lwgl_lost())) break;
         if (use_gl && !glctx) {                         /* the graphics driver is still restarting */
             static Uint32 gone; if (!gone) gone = SDL_GetTicks();
-            SDL_Delay(200); gl_again(0);
+            SDL_Delay(200); gl_again(false);
             if (glctx) gone = 0;
             else if (SDL_GetTicks() - gone > 120000) { error_box("The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
             continue;
@@ -1246,7 +1260,7 @@ int main(int argc, char **argv)
             while (acc >= frame_time && frames_to_run < 4) { acc -= frame_time; frames_to_run++; }
             if (acc > frame_time * 4) acc = 0;
         }
-        if (shader_due && SDL_TICKS_PASSED(SDL_GetTicks(), shader_due)) use_shader();
+        if (shader_due && SDL_TICKS_PASSED(SDL_GetTicks(), shader_due)) { use_shader(); if (!menu_open) drop_failed_shader(); }
         sync_wide(); sync_scale();
         if (run) steps = 0;
         if (run) {

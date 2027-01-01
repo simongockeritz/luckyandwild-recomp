@@ -29,10 +29,8 @@ const char *shd_problem(void);
    the last one if neither the picture (fresh) nor anything else has changed.  hdr: in 16-bit floating point, or bright parts would
    get visible steps */
 unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y, bool hdr);
-/* OpenGL is about to end, or has ended (gone), with everything in it.  The shader has to be loaded again, but not if it is to blame: it was new, and
-   nothing else can be the reason (blame) */
-void shd_lost(bool gone, bool blame);
-bool shd_hung(void);            /* shd_load has just refused a shader because it had made the graphics driver restart */
+/* OpenGL is about to end, or has ended (gone), with everything in it.  The shader has to be loaded again */
+void shd_lost(bool gone);
 void shd_close(void);
 
 #endif
