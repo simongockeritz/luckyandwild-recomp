@@ -1,4 +1,4 @@
-/* OpenGL presentation: game image (from the CPU or GPU renderer), scanlines, Sinden
+/* OpenGL presentation: game image (from the CPU or GPU renderer, or a shader), Sinden
  * border, menu rectangles and text. */
 #include "lw.h"
 #include "gl_api.h"
@@ -24,52 +24,16 @@ static const char *fs =
 "#version 330 core\n"
 "in vec2 vUV; out vec4 frag;\n"
 "uniform sampler2D uTex; uniform int uMode; uniform vec4 uColor;\n"
-"uniform float uScan; uniform float uLines; uniform float uCurve; uniform float uMask; uniform vec2 uSrc;\n"
-"vec3 lin(vec3 c) { return c * c * (c * 0.4 + 0.6); }\n"   /* cheap ~2.4 gamma */
-"vec3 row(vec2 uv) {\n"                               /* one scanline, softened sideways */
-"  float dx = 0.45 / uSrc.x;\n"
-"  return lin(texture(uTex, uv).rgb) * 0.5 + (lin(texture(uTex, uv - vec2(dx, 0.0)).rgb) + lin(texture(uTex, uv + vec2(dx, 0.0)).rgb)) * 0.25;\n"
-"}\n"
-"vec3 crt(vec2 uv) {\n"
-"  if (uCurve > 0.0) {\n"
-"    vec2 c = uv * 2.0 - 1.0;\n"
-"    c *= 1.0 + uCurve * vec2(c.y * c.y, c.x * c.x);\n"
-"    if (abs(c.x) > 1.0 || abs(c.y) > 1.0) return vec3(0.0);\n"
-"    uv = c * 0.5 + 0.5;\n"
-"  }\n"
-"  float ly = uv.y * uSrc.y - 0.5;\n"
-"  float l0 = floor(ly), f = ly - l0;\n"
-"  vec3 a = row(vec2(uv.x, (l0 + 0.5) / uSrc.y));\n"
-"  vec3 b = row(vec2(uv.x, min(l0 + 1.5, uSrc.y - 0.5) / uSrc.y));\n"
-"  /* the beam widens on bright lines, as on a real tube */\n"
-"  vec3 wa = mix(vec3(0.24), vec3(0.42), sqrt(a)), wb = mix(vec3(0.24), vec3(0.42), sqrt(b));\n"
-"  vec3 col = a * exp(-f * f / (2.0 * wa * wa)) + b * exp(-(1.0 - f) * (1.0 - f) / (2.0 * wb * wb));\n"
-"  if (uMask > 0.0) {\n"                            /* aperture grille: R, G, B stripes */
-"    int m = int(mod(gl_FragCoord.x, 3.0));\n"
-"    vec3 mk = vec3(1.0 - 0.32 * uMask); mk[m] = 1.0 + 0.18 * uMask;\n"
-"    col *= mk;\n"
-"  }\n"
-"  col *= 1.35;\n"
-"  if (uCurve > 0.0) { vec2 v = uv * (1.0 - uv); col *= clamp(pow(v.x * v.y * 18.0, 0.18), 0.0, 1.0); }\n"
-"  return pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));\n"
-"}\n"
 "void main() {\n"
 "  if (uMode == 2) { frag = uColor; return; }\n"
 "  vec4 t = texture(uTex, vUV);\n"
 "  if (uMode == 1) { frag = vec4(uColor.rgb, uColor.a * t.r); return; }\n"
-"  if (uMode == 3) { frag = vec4(crt(vUV), 1.0); return; }\n"
-"  vec3 c = t.rgb;\n"
-"  if (uScan > 0.0) {\n"
-"    float ph = fract(vUV.y * uLines);\n"
-"    float dark = ph >= 0.75 ? 1.0 : ph >= 0.5 ? 110.0 / 255.0 : 0.0;\n"
-"    c *= 1.0 - dark * uScan;\n"
-"  }\n"
-"  frag = vec4(c, 1.0);\n"
+"  frag = vec4(t.rgb, 1.0);\n"
 "}\n";
 
 static GLuint prog, vao, font_tex, cpu_tex;
 static int cpu_w, cpu_h, view_w, view_h;
-static GLint u_rect, u_uv, u_view, u_mode, u_color, u_scan, u_lines, u_tex, u_curve, u_mask, u_src;
+static GLint u_rect, u_uv, u_view, u_mode, u_color, u_tex;
 
 static GLuint sh(GLenum t, const char *src)
 {
@@ -86,9 +50,7 @@ int glp_init(void)
     glGenVertexArrays(1, &vao);
     u_rect = glGetUniformLocation(prog, "uRect"); u_uv = glGetUniformLocation(prog, "uUV");
     u_view = glGetUniformLocation(prog, "uView"); u_mode = glGetUniformLocation(prog, "uMode");
-    u_color = glGetUniformLocation(prog, "uColor"); u_scan = glGetUniformLocation(prog, "uScan");
-    u_lines = glGetUniformLocation(prog, "uLines"); u_tex = glGetUniformLocation(prog, "uTex");
-    u_curve = glGetUniformLocation(prog, "uCurve"); u_mask = glGetUniformLocation(prog, "uMask"); u_src = glGetUniformLocation(prog, "uSrc");
+    u_color = glGetUniformLocation(prog, "uColor"); u_tex = glGetUniformLocation(prog, "uTex");
     /* font atlas */
     int gw = 9, gh = 16;
     u8 *px = calloc(95 * gw * gh, 1);
@@ -156,7 +118,7 @@ void glp_text(int x, int y, int scale, u32 rgb, const char *s)
 }
 
 /* draw a game image texture; flip_v for GPU (GL bottom-up) output */
-void glp_game(unsigned tex, int x, int y, int w, int h, bool flip_v, bool smooth, float scan)
+void glp_game(unsigned tex, int x, int y, int w, int h, bool flip_v, bool smooth)
 {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
@@ -164,32 +126,9 @@ void glp_game(unsigned tex, int x, int y, int w, int h, bool flip_v, bool smooth
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glUniform1i(u_mode, 0);
-    glUniform1f(u_scan, scan);
-    glUniform1f(u_lines, (float)LW_VIS_H);
     glDisable(GL_BLEND);
     if (flip_v) quad((float)x, (float)y, (float)w, (float)h, 0, 1, 1, 0);
     else quad((float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1);
-    glEnable(GL_BLEND);
-    /* scanline phase must follow screen V regardless of flip: shader uses vUV.y; for the
-       flipped case the lines are mirrored, which is symmetric enough for 224 lines */
-}
-
-/* CRT look: crt 1 = flat, 2 = curved screen */
-void glp_game_crt(unsigned tex, int x, int y, int w, int h, int crt)
-{
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glUniform1i(u_mode, 3);
-    glUniform1f(u_curve, crt == 2 ? 0.045f : 0.0f);
-    /* the phosphor mask needs at least 3 screen pixels per arcade pixel to look right */
-    int src_w = LW_VIS_W + 2 * lw_video_margin();
-    glUniform1f(u_mask, w >= src_w * 3 ? 1.0f : w >= src_w * 2 ? 0.5f : 0.0f);
-    glUniform2f(u_src, (float)src_w, (float)LW_VIS_H);
-    glDisable(GL_BLEND);
-    quad((float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1);
     glEnable(GL_BLEND);
 }
 

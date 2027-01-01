@@ -21,6 +21,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
+#define GL_TEXTURE_MAX_LEVEL 0x813D
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -56,6 +57,13 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_SRC_ALPHA 0x0302
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_SCISSOR_TEST 0x0C11
+#define GL_CULL_FACE 0x0B44
+#define GL_DEPTH_TEST 0x0B71
+#define GL_STENCIL_TEST 0x0B90
+#define GL_FRAMEBUFFER_SRGB 0x8DB9
+#define GL_ARRAY_BUFFER 0x8892
+#define GL_UNIFORM_BUFFER 0x8A11
+#define GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS 0x8B4D
 #define GL_VERSION 0x1F02
 #define GL_RENDERER 0x1F01
 #define GL_NO_ERROR 0
@@ -68,6 +76,9 @@ typedef ptrdiff_t GLsizeiptr;
  X(void, glTexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
  X(void, glTexParameteri, (GLenum, GLenum, GLint)) \
  X(void, glActiveTexture, (GLenum)) \
+ X(void, glBindSampler, (GLuint unit, GLuint sampler)) \
+ X(void, glBindBuffer, (GLenum target, GLuint buffer)) \
+ X(void, glGetIntegerv, (GLenum, GLint *)) \
  X(void, glPixelStorei, (GLenum, GLint)) \
  X(GLuint, glCreateShader, (GLenum)) \
  X(void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *)) \
@@ -117,6 +128,9 @@ LWGL_FUNCS(LWGL_DECL)
 #define glTexSubImage2D lw_glTexSubImage2D
 #define glTexParameteri lw_glTexParameteri
 #define glActiveTexture lw_glActiveTexture
+#define glBindSampler lw_glBindSampler
+#define glBindBuffer lw_glBindBuffer
+#define glGetIntegerv lw_glGetIntegerv
 #define glPixelStorei lw_glPixelStorei
 #define glCreateShader lw_glCreateShader
 #define glShaderSource lw_glShaderSource

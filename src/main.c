@@ -17,6 +17,7 @@
 #include <stdarg.h>
 #include "gpu_frame.h"
 #include "gl_api.h"
+#include "shader.h"
 int lw_gpu_init(const lw_roms *r);
 extern int lw_recomp_enabled;
 int lw_recomp_available(void);
@@ -24,8 +25,7 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale);
 const char *lw_gpu_error(void);
 int glp_init(void); void glp_begin(int w, int h); void glp_fill(int x, int y, int w, int h, u32 argb);
 void glp_rect_outline(int x, int y, int w, int h, u32 argb); void glp_text(int x, int y, int scale, u32 rgb, const char *s);
-void glp_game(unsigned tex, int x, int y, int w, int h, bool flip_v, bool smooth, float scan);
-void glp_game_crt(unsigned tex, int x, int y, int w, int h, int crt);
+void glp_game(unsigned tex, int x, int y, int w, int h, bool flip_v, bool smooth);
 extern int lw_hide_crosshair;
 unsigned glp_upload(const u32 *argb, int w, int h);
 
@@ -50,7 +50,6 @@ typedef struct {
     int fullscreen;
     int window_scale;       /* window size multiple of 288x224 (4:3 corrected) */
     int aspect;             /* 0 = 4:3 arcade monitor, 1 = square pixels, 2 = stretch, 3 = 16:9 with more to see at the sides */
-    int scanlines;          /* 0..100 % */
     int smooth;             /* linear filtering for the final scale */
     int vsync;
     int volume;             /* 0..100 */
@@ -67,16 +66,18 @@ typedef struct {
     int fps_cap;            /* display rate: 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame */
     int free_play;          /* keep credits topped up automatically */
     int hide_crosshair;     /* don't draw the game's crosshairs (for light guns) */
-    int crt;                /* 0 off, 1 CRT flat, 2 CRT curved (OpenGL) */
     int state_slot;         /* save state slot 1-9 */
+    char shader[260];       /* "off", a preset from the list in shader.c, or a file in the shaders folder */
+    int shader_picture;     /* what it gets: 0 = Arcade, 1 = HD */
+    int screen_curve;       /* flat or curved, for the shaders that can do both */
     char rom_path[1024];
 } settings_t;
 
 static settings_t cfg = {
-    .internal_scale = 0, .fullscreen = 0, .window_scale = 3, .aspect = 0, .scanlines = 0,
+    .internal_scale = 0, .fullscreen = 0, .window_scale = 3, .aspect = 0,
     .smooth = 0, .vsync = 1, .volume = 100, .mute_unfocused = 1, .pause_unfocused = 0,
     .gun_mode = 0, .sinden_border = 0, .show_cursor = 0, .drugs_message = 1, .steer_speed = 3.0,
-    .show_fps = 0, .renderer = 0, .game_speed = 0, .fps_cap = 0, .free_play = 0, .hide_crosshair = 0, .crt = 0, .state_slot = 1, .rom_path = ""
+    .show_fps = 0, .renderer = 0, .game_speed = 0, .fps_cap = 0, .free_play = 0, .hide_crosshair = 0, .state_slot = 1, .shader = "off", .rom_path = ""
 };
 
 /* With G-Sync or FreeSync the display waits for the picture, so showing each game frame once, at the game's own
@@ -105,12 +106,13 @@ static void load_settings(void)
         char *eq = strchr(line, '='); if (!eq || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
         *eq = 0; char *k = line, *v = eq + 1; trim(k); trim(v);
 #define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v);
-        I(internal_scale) I(fullscreen) I(window_scale) I(aspect) I(scanlines) I(smooth) I(vsync) I(volume)
-        I(mute_unfocused) I(pause_unfocused) I(gun_mode) I(sinden_border) I(show_cursor) I(drugs_message) I(show_fps) I(renderer) I(game_speed) I(fps_cap) I(free_play) I(state_slot) I(hide_crosshair) I(crt)
+        I(internal_scale) I(fullscreen) I(window_scale) I(aspect) I(smooth) I(vsync) I(volume)
+        I(mute_unfocused) I(pause_unfocused) I(gun_mode) I(sinden_border) I(show_cursor) I(drugs_message) I(show_fps) I(renderer) I(game_speed) I(fps_cap) I(free_play) I(state_slot) I(hide_crosshair) I(shader_picture) I(screen_curve)
 #undef I
         if (!strcmp(k, "renderer")) new_format = true;
         if (!strcmp(k, "fps_cap")) have_cap = true;
         if (!strcmp(k, "steer_speed")) cfg.steer_speed = atof(v);
+        if (!strcmp(k, "shader")) snprintf(cfg.shader, sizeof cfg.shader, "%s", *v ? v : "off");
         if (!strcmp(k, "rom_path")) snprintf(cfg.rom_path, sizeof cfg.rom_path, "%s", v);
         dev_load_kv(k, v);
     }
@@ -129,8 +131,9 @@ static void save_settings(void)
     fprintf(f, "; internal_scale: 0 = auto (matches your screen), 1-10 = 288x224 times that\n");
     fprintf(f, "internal_scale=%d\nfullscreen=%d\nwindow_scale=%d\n", cfg.internal_scale, cfg.fullscreen, cfg.window_scale);
     fprintf(f, "; aspect: 0 = 4:3 like the arcade monitor, 1 = square pixels, 2 = stretch, 3 = 16:9 widescreen\n");
-    fprintf(f, "aspect=%d\nscanlines=%d\nsmooth=%d\nvsync=%d\nshow_fps=%d\n", cfg.aspect, cfg.scanlines, cfg.smooth, cfg.vsync, cfg.show_fps);
-    fprintf(f, "; crt: 0 = off, 1 = CRT (flat), 2 = CRT (curved; light guns aim best with flat)\ncrt=%d\n", cfg.crt);
+    fprintf(f, "aspect=%d\nsmooth=%d\nvsync=%d\nshow_fps=%d\n", cfg.aspect, cfg.smooth, cfg.vsync, cfg.show_fps);
+    fprintf(f, "; shader: off, a preset (pick it with F1), or a .slangp file in the shaders folder\nshader=%s\n", cfg.shader);
+    fprintf(f, "; shader_picture: 0 = Arcade (288x224, at 16:9 384x224), 1 = HD (five times as wide)\nshader_picture=%d\n; screen_curve: 1 = curved screen (not for light guns)\nscreen_curve=%d\n", cfg.shader_picture, cfg.screen_curve);
     fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame (for G-Sync / FreeSync displays). The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
     fprintf(f, "[audio]\nvolume=%d\nmute_unfocused=%d\npause_unfocused=%d\n", cfg.volume, cfg.mute_unfocused, cfg.pause_unfocused);
     fprintf(f, "[guns]\n; gun_mode: 0 = mouse / one Sinden gun, 1 = two Sinden guns (each gun is its own device)\n");
@@ -206,13 +209,13 @@ static bool action_down(const Uint8 *ks, int a)
 /* ================================================================== */
 static SDL_Window *win;
 static SDL_Renderer *ren;
-static SDL_Texture *tex, *scan_tex, *font_tex;
-static int tex_w, tex_h, scan_tex_h;
+static SDL_Texture *tex, *font_tex;
+static int tex_w, tex_h;
 static lw_roms roms;
 static lw_machine machine;
 static lw_controls ctl;
 static bool menu_open, paused, focused = true, quit;
-static char osd_text[128]; static Uint32 osd_until;
+static char osd_text[256]; static Uint32 osd_until;
 static SDL_Rect game_rect;
 static int auto_scale = 4;
 static double fps_measured, fps_display = 60, fps_game = 60;
@@ -371,11 +374,30 @@ static void next_slot(int dir)
 /* ================================================================== */
 /* video helpers                                                        */
 /* ================================================================== */
-static int effective_scale(void)
+static int shader;                  /* the one in use.  0 = Off, also while the one in the settings does not work */
+static bool shader_failed;
+static Uint32 shader_due;           /* when to load the one picked in the menu: not while the player is still going through the list */
+
+static void use_shader(void)
 {
-    if (cfg.internal_scale > 0) return cfg.internal_scale;
-    return auto_scale;
+    int i = shd_find(cfg.shader);
+    shader_due = 0; shader_failed = !shd_load(i, cfg.screen_curve);
+    shader = shader_failed ? 0 : i;
 }
+
+/* one that does not work does not stay in the settings */
+static void drop_failed_shader(void)
+{
+    if (!shader_failed) return;
+    osd("Shader is Off: %s", shd_problem()); osd_until += 5000;
+    snprintf(cfg.shader, sizeof cfg.shader, "off"); shader_failed = false; shader = 0;
+    save_settings();
+}
+
+static int own_scale(void) { return cfg.internal_scale > 0 ? cfg.internal_scale : auto_scale; }
+static bool shader_hd(void) { return cfg.shader_picture && !shd_arcade_only(shader); }
+/* a shader gets 224 lines: the game's own, or ten times as many, which shader.c puts together again */
+static int effective_scale(void) { return !shader ? own_scale() : shader_hd() ? SHD_HD_SCALE : 1; }
 
 static void update_auto_scale(void)
 {
@@ -393,10 +415,17 @@ static void sync_wide(void)
     lw_video_set_wide(cfg.aspect == 3); steps = 2;
 }
 
-static void ensure_texture(void)
+/* The scale follows the shader.  The CPU renderer has nothing to show then until it has drawn a frame */
+static void sync_scale(void)
 {
     int s = effective_scale();
-    if (lw_video_scale() != s) lw_video_set_scale(s);
+    if (lw_video_scale() == s) return;
+    lw_video_set_scale(s); if (!lw_video_gpu() && !steps) steps = 1;
+}
+
+static void ensure_texture(void)
+{
+    sync_scale();
     sync_wide();
     if (use_gl) return;
     int w, h; lw_video_frame(&w, &h);
@@ -404,23 +433,6 @@ static void ensure_texture(void)
     if (tex) SDL_DestroyTexture(tex);
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
     tex_w = w; tex_h = h;
-}
-
-static void make_scanline_texture(void)
-{
-    if (scan_tex) SDL_DestroyTexture(scan_tex);
-    scan_tex_h = LW_VIS_H * 4;
-    scan_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 1, scan_tex_h);
-    u32 px[LW_VIS_H * 4];
-    /* each arcade line: bright, bright, dim, dim (darkening falls between lines) */
-    for (int i = 0; i < scan_tex_h; i++) {
-        int ph = i & 3;
-        u8 a = ph == 3 ? 255 : ph == 2 ? 110 : 0;
-        px[i] = (u32)a << 24;
-    }
-    SDL_UpdateTexture(scan_tex, NULL, px, 4);
-    SDL_SetTextureBlendMode(scan_tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(scan_tex, SDL_ScaleModeLinear);
 }
 
 static void make_font_texture(void)
@@ -507,29 +519,32 @@ static void apply_cursor(void)
 /* ================================================================== */
 /* menu                                                                 */
 /* ================================================================== */
-enum { M_RENDER, M_CORE, M_RES, M_FULL, M_WIN, M_ASPECT, M_SMOOTH, M_SCAN, M_CRT, M_VSYNC, M_SPEED, M_FPS, M_VOL, M_MUTE, M_PAUSE,
+enum { M_RENDER, M_CORE, M_RES, M_FULL, M_WIN, M_ASPECT, M_SMOOTH, M_SHADER, M_SHPIC, M_CURVE, M_VSYNC, M_SPEED, M_FPS, M_VOL, M_MUTE, M_PAUSE,
        M_GUNMODE, M_BORDER, M_CURSOR, M_CROSSHAIR, M_ASSIGN, M_AIM, M_AIMSPD, M_PADMAP, M_RUMBLE, M_WHEEL, M_WHEELSENS, M_FFB, M_STEER, M_FREEPLAY, M_DRUGS, M_SLOT, M_SAVE, M_LOAD, M_TEST, M_RESET, M_QUIT, M_COUNT };
 static int menu_sel;
 
 static void menu_label(int i, char *out, size_t n)
 {
-    int s = effective_scale();
+    int s = own_scale(), sh = shd_find(cfg.shader); const char *off = shader ? ", when Shader is Off" : "";
     switch (i) {
     case M_RENDER: snprintf(out, n, "Renderer              %s", cfg.renderer == 0 ? (gpu_ok ? "GPU (OpenGL)" : "GPU (not available)") : "CPU"); break;
     case M_CORE: snprintf(out, n, "68000 code            %s", !lw_recomp_available() ? "Interpreted (not in this build)" : lw_recomp_enabled ? "Recompiled (native C)" : "Interpreted (Musashi)"); break;
     case M_SPEED: snprintf(out, n, "Game speed            %s", cfg.game_speed ? "Exact arcade (60.61 Hz)" : "Match display (smooth)"); break;
     case M_RES:
-        if (cfg.internal_scale == 0) snprintf(out, n, "Internal resolution   Auto (%dx = %dx%d)", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s);
-        else snprintf(out, n, "Internal resolution   %dx = %dx%d", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s);
+        if (cfg.internal_scale == 0) snprintf(out, n, "Internal resolution   Auto (%dx = %dx%d)%s", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, off);
+        else snprintf(out, n, "Internal resolution   %dx = %dx%d%s", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, off);
         break;
     case M_FULL: snprintf(out, n, "Fullscreen            %s", cfg.fullscreen ? "On (borderless)" : "Off"); break;
     case M_WIN: { int w, h; window_size_for_scale(cfg.window_scale, &w, &h); snprintf(out, n, "Window size           %dx%d", w, h); break; }
     case M_ASPECT: snprintf(out, n, "Aspect ratio          %s", cfg.aspect == 0 ? "4:3 (arcade monitor)" : cfg.aspect == 1 ? "Square pixels" : cfg.aspect == 2 ? "Stretch to fill" : "16:9 widescreen"); break;
-    case M_SMOOTH: snprintf(out, n, "Final scaling         %s", cfg.smooth ? "Smooth" : "Sharp (nearest)"); break;
-    case M_SCAN: snprintf(out, n, "Scanlines             %s%d%%", cfg.scanlines ? "" : "Off ", cfg.scanlines); break;
+    case M_SMOOTH: snprintf(out, n, "Final scaling         %s%s", cfg.smooth ? "Smooth" : "Sharp (nearest)", off); break;
+    case M_SHADER: snprintf(out, n, "Shader                %.*s%s", shader_failed ? 24 : 40, sh < 0 ? cfg.shader : shd_name(sh), shader_failed ? " (does not work)" : shd_moves(sh) ? " (not for light guns)" : ""); break;
+    case M_SHPIC: { int w = LW_VIS_W + 2 * lw_video_margin(); bool hd = cfg.shader_picture && !shd_arcade_only(sh);
+        snprintf(out, n, "Shader picture        %s (%dx%d)%s", hd ? "HD" : "Arcade", hd ? w * SHD_HD_SCALE / 2 : w, LW_VIS_H, shd_arcade_only(sh) ? ", always with this shader" : ""); break; }
+    case M_CURVE: if (shd_own(sh)) snprintf(out, n, "Screen curve          As in your own preset (light guns: flat)");
+        else snprintf(out, n, "Screen curve          %s (%s)", cfg.screen_curve ? "On" : "Off", sh > 0 && !shd_has_curve(sh) ? "this shader has none" : cfg.screen_curve ? "not for light guns" : "On: not for light guns"); break;
     case M_VSYNC: { static const char *c[6] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited", "Game rate (G-Sync / FreeSync)" };
         snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 6]); break; }
-    case M_CRT: snprintf(out, n, "CRT effect            %s", !use_gl ? "Off (needs OpenGL)" : cfg.crt == 1 ? "On (flat screen)" : cfg.crt == 2 ? "On (curved screen)" : "Off"); break;
     case M_CROSSHAIR: snprintf(out, n, "Crosshairs            %s", cfg.hide_crosshair ? "Hidden (light gun)" : "Shown"); break;
     case M_PADMAP: { char f2[64]; pad_map_describe(PA_FIRE, f2, sizeof f2);
         snprintf(out, n, "Controller buttons    Fire: %.24s  (Enter remap)", f2); break; }
@@ -570,10 +585,23 @@ static void game_reset(void)
     osd("Game reset");
 }
 
+static void open_menu(void)
+{
+    menu_open = true; apply_cursor();
+    shd_scan();                                 /* a preset may have come or gone */
+    if (shader && (shader = shd_find(cfg.shader)) < 0) use_shader();
+}
+static void close_menu(void)
+{
+    menu_open = false; apply_cursor();
+    if (shader_due) use_shader();
+    drop_failed_shader();
+}
+
 static void menu_change(int i, int dir)
 {
     switch (i) {
-    case M_RENDER: cfg.renderer = !cfg.renderer; lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); break;
+    case M_RENDER: cfg.renderer = !cfg.renderer; lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); if (!steps) steps = 1; break;      /* the other one has no picture yet */
     case M_SPEED: cfg.game_speed = !cfg.game_speed; break;
     case M_CORE: lw_recomp_enabled = !lw_recomp_enabled; osd("68000 code: %s", lw_recomp_enabled ? "recompiled" : "interpreted"); break;
     case M_RES: cfg.internal_scale += dir; if (cfg.internal_scale < 0) cfg.internal_scale = 10; if (cfg.internal_scale > 10) cfg.internal_scale = 0; break;
@@ -581,14 +609,16 @@ static void menu_change(int i, int dir)
     case M_WIN: cfg.window_scale += dir; if (cfg.window_scale < 1) cfg.window_scale = 1; if (cfg.window_scale > 9) cfg.window_scale = 9; if (!cfg.fullscreen) set_fullscreen(0); break;
     case M_ASPECT: cfg.aspect = (cfg.aspect + 4 + dir) % 4; break;
     case M_SMOOTH: cfg.smooth = !cfg.smooth; break;
-    case M_SCAN: cfg.scanlines += dir * 10; if (cfg.scanlines < 0) cfg.scanlines = 100; if (cfg.scanlines > 100) cfg.scanlines = 0; break;
+    case M_SHADER: { int k = shd_count(), at = shd_find(cfg.shader); snprintf(cfg.shader, sizeof cfg.shader, "%s", shd_id(((at < 0 ? 0 : at) + k + dir) % k));
+        shader_failed = false; shader_due = SDL_GetTicks() + 200; break; }
+    case M_SHPIC: cfg.shader_picture = !cfg.shader_picture; break;
+    case M_CURVE: if (!shd_own(shd_find(cfg.shader))) { cfg.screen_curve = !cfg.screen_curve; use_shader(); } break;
     case M_VSYNC: cfg.fps_cap = (cfg.fps_cap + 6 + dir) % 6; cfg.vsync = want_vsync();
         if (use_gl) SDL_GL_SetSwapInterval(cfg.vsync); else SDL_RenderSetVSync(ren, cfg.vsync); break;
     case M_FPS: cfg.show_fps = !cfg.show_fps; break;
-    case M_CRT: cfg.crt = (cfg.crt + 3 + dir) % 3; break;
     case M_CROSSHAIR: cfg.hide_crosshair = !cfg.hide_crosshair; lw_hide_crosshair = cfg.hide_crosshair; break;
     case M_PADMAP: if (dir < 0) { map_reset_defaults(); osd("Controller buttons back to defaults"); }
-                   else { map_start(); if (map_active()) { menu_open = false; apply_cursor(); } else osd("No controller connected"); } break;
+                   else { map_start(); if (map_active()) close_menu(); else osd("No controller connected"); } break;
     case M_RUMBLE: dcfg.rumble = (dcfg.rumble + 3 + dir) % 3; break;
     case M_FFB: dcfg.wheel_ffb = (dcfg.wheel_ffb + 4 + dir) % 4; break;
     case M_VOL: cfg.volume += dir * 10; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 100) cfg.volume = 100; break;
@@ -603,16 +633,16 @@ static void menu_change(int i, int dir)
 #endif
     case M_AIM: dcfg.aim_mode = !dcfg.aim_mode; break;
     case M_AIMSPD: dcfg.aim_speed += dir * 0.25; if (dcfg.aim_speed < 0.25) dcfg.aim_speed = 0.25; if (dcfg.aim_speed > 3) dcfg.aim_speed = 3; break;
-    case M_WHEEL: if (dir < 0) { wiz_clear(); osd("Racing wheel setup removed"); } else { menu_open = false; apply_cursor(); wiz_start(); } break;
+    case M_WHEEL: if (dir < 0) { wiz_clear(); osd("Racing wheel setup removed"); } else { close_menu(); wiz_start(); } break;
     case M_WHEELSENS: dcfg.wheel_sens += dir * 0.25; if (dcfg.wheel_sens < 0.5) dcfg.wheel_sens = 0.5; if (dcfg.wheel_sens > 4) dcfg.wheel_sens = 4; break;
     case M_STEER: cfg.steer_speed += dir * 0.5; if (cfg.steer_speed < 1) cfg.steer_speed = 1; if (cfg.steer_speed > 8) cfg.steer_speed = 8; break;
     case M_DRUGS: cfg.drugs_message = !cfg.drugs_message; break;
     case M_FREEPLAY: cfg.free_play = !cfg.free_play; break;
     case M_SLOT: cfg.state_slot = (cfg.state_slot - 1 + 9 + dir) % 9 + 1; break;
-    case M_SAVE: save_state(); menu_open = false; apply_cursor(); break;
-    case M_LOAD: load_state(); menu_open = false; apply_cursor(); break;
+    case M_SAVE: save_state(); close_menu(); break;
+    case M_LOAD: load_state(); close_menu(); break;
     case M_TEST: ctl.test_mode = !ctl.test_mode; break;
-    case M_RESET: game_reset(); menu_open = false; break;
+    case M_RESET: game_reset(); close_menu(); break;
     case M_QUIT: quit = true; break;
     }
     save_settings();
@@ -623,11 +653,11 @@ static void draw_menu(void)
     int w, h; out_size(&w, &h);
     /* largest text size that fits; scroll the list if even the smallest does not */
     int sc = 3;
-    while (sc > 1 && ((M_COUNT + 4) * 17 * sc > h * 0.94 || 64 * 9 * sc > w * 0.96)) sc--;
+    while (sc > 1 && ((M_COUNT + 5) * 17 * sc > h * 0.94 || 64 * 9 * sc > w * 0.96)) sc--;
     int lh = 17 * sc, mw = 64 * 9 * sc;
     if (mw > w - 8) mw = w - 8;
     int rows = M_COUNT;
-    int max_rows = (int)(h * 0.94) / lh - 4;
+    int max_rows = (int)(h * 0.94) / lh - 5;
     if (max_rows < 3) max_rows = 3;
     if (rows > max_rows) rows = max_rows;
     static int first;
@@ -635,7 +665,7 @@ static void draw_menu(void)
     if (menu_sel >= first + rows) first = menu_sel - rows + 1;
     if (first > M_COUNT - rows) first = M_COUNT - rows;
     if (first < 0) first = 0;
-    int mh = (rows + 4) * lh;
+    int mh = (rows + 5) * lh;
     int x0 = (w - mw) / 2, y0 = (h - mh) / 2;
     fill_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xd7000000);
     outline_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xffffc828);
@@ -649,7 +679,12 @@ static void draw_menu(void)
     }
     if (first > 0) draw_text(x0 + mw - 9 * sc, y0 + 1 * lh, sc, 0xffc828, "^");
     if (first + rows < M_COUNT) draw_text(x0 + mw - 9 * sc, y0 + (rows + 2) * lh, sc, 0xffc828, "v");
-    draw_text(x0, y0 + (rows + 2) * lh + 4 * sc, sc, 0x88aaff, "Up/Down select   Left/Right change   F1/Esc close");
+    int sh = shd_find(cfg.shader), room = mw / (9 * sc); char about[260];      /* the shader, in one line */
+    if (shader_failed) snprintf(about, sizeof about, "%s", shd_problem());
+    else snprintf(about, sizeof about, "%s: %s", sh > 0 ? shd_name(sh) : "Shader Off", shd_about(sh));
+    if (room < (int)sizeof about) about[room] = 0;
+    draw_text(x0, y0 + (rows + 2) * lh + 4 * sc, sc, shader_failed ? 0xff8866 : 0xffffaa, about);
+    draw_text(x0, y0 + (rows + 3) * lh + 4 * sc, sc, 0x88aaff, "Up/Down select   Left/Right change   F1/Esc close");
 }
 
 /* ================================================================== */
@@ -669,17 +704,22 @@ static void audio_open(void)
 static double frame_interval_est = 1.0 / LW_FPS;   /* real seconds per emulated frame */
 static double queue_ema = -1;
 
-static void audio_push(void)
+static void audio_push(bool catching_up)
 {
     if (!audio_dev) { s16 tmp[4096 * 2]; while (lw_sound_pull(tmp, 4096) > 0) {} return; }
     static s16 buf[8192 * 2];
-    int n;
+    double target = 48000.0 * 0.06;                     /* ~60 ms of audio queued */
+    int n = lw_sound_buffered();
+    if (n > 0 && n < target && !catching_up && !SDL_GetQueuedAudioSize(audio_dev)) {
+        /* At the start, after a pause or after a long stop there is nothing left.  Silence comes first then, or every
+           picture that is a little late would leave a gap until the correction below has filled the queue */
+        memset(buf, 0, sizeof buf); SDL_QueueAudio(audio_dev, buf, (Uint32)(target - n) * 4); queue_ema = -1;
+    }
     while ((n = lw_sound_pull(buf, 8192)) > 0) SDL_QueueAudio(audio_dev, buf, (Uint32)(n * 4));
     /* The game's audio is generated at a constant rate that matches how fast frames are
        really shown; only a very slow, tiny correction absorbs clock drift so the pitch
        never wobbles. */
     double queued = SDL_GetQueuedAudioSize(audio_dev) / 4.0;
-    double target = 48000.0 * 0.06;                     /* ~60 ms of audio queued */
     if (queued > 48000.0 * 0.5) { SDL_ClearQueuedAudio(audio_dev); queued = 0; queue_ema = -1; }
     if (queue_ema < 0) queue_ema = queued;
     queue_ema += (queued - queue_ema) * 0.01;
@@ -816,22 +856,29 @@ static void present(void)
     if (use_gl) {
         int s = effective_scale();
         if (lw_video_scale() != s) lw_video_set_scale(s);
-        unsigned tex_id; bool flip = false;
+        unsigned tex_id; bool flip = false; static int gpu_scale; static bool fresh;      /* fresh: a picture that the shader has not had yet */
         if (lw_video_gpu()) {
             const lw_gpu_frame *gf = lw_video_gpu_frame();
-            if (gf && (new_frame || !gpu_tex)) gpu_tex = lw_gpu_render(gf, s);
+            if (gf && (new_frame || !gpu_tex || gpu_scale != s)) { gpu_tex = lw_gpu_render(gf, s); gpu_scale = s; fresh = true; }
             tex_id = gpu_tex; flip = false;
         } else {
             static unsigned cpu_tex_id; static int last_w;
             int fw, fh; const u32 *f = lw_video_frame(&fw, &fh);
-            if (new_frame || !cpu_tex_id || fw != last_w) { cpu_tex_id = glp_upload(f, fw, fh); last_w = fw; }
+            if (new_frame || !cpu_tex_id || fw != last_w) { cpu_tex_id = glp_upload(f, fw, fh); last_w = fw; fresh = true; }
             tex_id = cpu_tex_id;
         }
         new_frame = false;
+        unsigned shaded = 0;
+        if (shader && tex_id && game_rect.w > 0 && game_rect.h >= LW_VIS_H) {      /* with fewer lines some shaders divide by zero */
+            float shape = cfg.aspect == 3 ? 0.5625f : cfg.aspect == 0 ? 0.75f : (float)game_rect.h / game_rect.w;
+            shaded = shd_draw(tex_id, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, fresh, game_rect.w, game_rect.h, shape > 1 ? 1 : shape);
+            fresh = false;
+            if (!shaded) { shader_failed = true; if (menu_open) shader = 0; else drop_failed_shader(); }
+        }
         glp_begin(w, h);
         if (t) glp_fill(game_rect.x - t, game_rect.y - t, game_rect.w + 2 * t, game_rect.h + 2 * t, 0xffffffff);
-        if (tex_id && cfg.crt) glp_game_crt(tex_id, game_rect.x, game_rect.y, game_rect.w, game_rect.h, cfg.crt);
-        else if (tex_id) glp_game(tex_id, game_rect.x, game_rect.y, game_rect.w, game_rect.h, flip, cfg.smooth, cfg.scanlines / 100.0f);
+        if (shaded) glp_game(shaded, game_rect.x, game_rect.y, game_rect.w, game_rect.h, flip, false);      /* already as large as on the screen */
+        else if (tex_id) glp_game(tex_id, game_rect.x, game_rect.y, game_rect.w, game_rect.h, flip, cfg.smooth);
         draw_overlays(h);
         SDL_GL_SwapWindow(win);
         return;
@@ -847,10 +894,6 @@ static void present(void)
         SDL_RenderFillRect(ren, &r);
     }
     SDL_RenderCopy(ren, tex, NULL, &game_rect);
-    if (cfg.scanlines > 0) {
-        SDL_SetTextureAlphaMod(scan_tex, (Uint8)(cfg.scanlines * 255 / 100));
-        SDL_RenderCopy(ren, scan_tex, NULL, &game_rect);
-    }
     draw_overlays(h);
     SDL_RenderPresent(ren);
 }
@@ -930,7 +973,6 @@ int main(int argc, char **argv)
         if (!ren) ren = SDL_CreateRenderer(win, -1, 0);
         if (!ren) { error_box(SDL_GetError()); return 1; }
         make_font_texture();
-        make_scanline_texture();
     }
     SDL_SetWindowMinimumSize(win, LW_VIS_W, LW_VIS_H);
 #ifdef _WIN32
@@ -947,6 +989,7 @@ int main(int argc, char **argv)
     load_nvram();
     lw_video_init();
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);
+    shd_init(base_dir, use_gl ? SDL_GL_GetProcAddress : NULL); use_shader();
     update_auto_scale();
     ensure_texture();
     lw_machine_reset(&machine);
@@ -967,6 +1010,7 @@ int main(int argc, char **argv)
     double acc = 0, fps_t = 0; int fps_n = 0;
     const double frame_time = 1.0 / LW_FPS;
     osd("F1 options   F5/F7 save/load state   Alt+Enter fullscreen   Esc quit");
+    drop_failed_shader();
 
     while (!quit) {
         SDL_Event e;
@@ -997,7 +1041,7 @@ int main(int argc, char **argv)
                     break;
                 }
                 if (menu_open) {
-                    if (k == SDLK_ESCAPE || k == SDLK_F1) { menu_open = false; apply_cursor(); }
+                    if (k == SDLK_ESCAPE || k == SDLK_F1) close_menu();
                     else if (k == SDLK_UP) menu_sel = (menu_sel + M_COUNT - 1) % M_COUNT;
                     else if (k == SDLK_DOWN) menu_sel = (menu_sel + 1) % M_COUNT;
                     else if (k == SDLK_LEFT) menu_change(menu_sel, -1);
@@ -1005,7 +1049,7 @@ int main(int argc, char **argv)
                     break;
                 }
                 if (k == SDLK_ESCAPE) quit = true;
-                else if (k == SDLK_F1) { menu_open = true; apply_cursor(); }
+                else if (k == SDLK_F1) open_menu();
                 else if (k == SDLK_p || k == SDLK_PAUSE) paused = !paused;
                 else if (k == SDLK_F3) game_reset();
                 else if (k == SDLK_F5 && !e.key.repeat) save_state();
@@ -1040,7 +1084,8 @@ int main(int argc, char **argv)
             while (acc >= frame_time && frames_to_run < 4) { acc -= frame_time; frames_to_run++; }
             if (acc > frame_time * 4) acc = 0;
         }
-        sync_wide();
+        if (shader_due && SDL_TICKS_PASSED(SDL_GetTicks(), shader_due)) use_shader();
+        sync_wide(); sync_scale();
         if (run) steps = 0;
         if (run) {
             for (int i = 0; i < frames_to_run; i++) {
@@ -1057,13 +1102,20 @@ int main(int argc, char **argv)
             for (; steps > 0; steps--) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); new_frame = true; }
             static Uint32 last_stop; if (SDL_GetTicks() - last_stop > 200) { dev_rumble_stop(); last_stop = SDL_GetTicks(); }
         }
-        /* how much real time one emulated frame takes, for the audio rate */
+        /* How much real time one emulated frame takes, for the audio rate.  The first pictures do not count: they are slow, above all
+           with a shader, and the sound would come out far too long and overflow the queue */
+        bool catching_up = false;
         if (lockstep || paced) {
-            static double ema = 0;
-            if (dt > 0.005 && dt < 0.05) ema = ema ? ema + (dt - ema) * 0.02 : dt;
-            frame_interval_est = ema ? ema : 1.0 / refresh;
+            static double ema; static int start, slow; double usual = paced ? frame_time : 1.0 / refresh;
+            /* paced: after a late picture the next ones follow without a wait, until that is made up for */
+            catching_up = paced && frame_interval_est < frame_time * 1.01 && dt > frame_time * 1.5 && dt < frame_time * 4;
+            if (!ema) ema = usual;
+            slow = dt > ema * 1.08 ? slow + 1 : 0;              /* many in a row: this PC is too slow */
+            if (start < 30) start++;
+            else if (dt > (paced ? 0 : 0.005) && dt < 0.05) ema += (dt - ema) * (slow < 8 ? 0.02 : 0.2);
+            frame_interval_est = paced && ema < usual * 1.001 ? usual : ema;
         } else frame_interval_est = 1.0 / LW_FPS;
-        audio_push();
+        audio_push(catching_up);
         present();
 
         fps_t += dt; fps_n += run ? frames_to_run : 0;
@@ -1095,6 +1147,7 @@ int main(int argc, char **argv)
     save_nvram();
     save_settings();
     if (audio_dev) SDL_CloseAudioDevice(audio_dev);
+    shd_close();
     SDL_Quit();
     return 0;
 }

@@ -12,6 +12,8 @@ What it does:
   2. Downloads the C compiler (w64devkit, a portable GCC) and SDL2 the first time.
   3. Translates the game's 68000 program into C (tools/recomp68k.py) and compiles
      everything into "Play Lucky and Wild.exe".
+  4. Downloads librashader.dll and the shaders for "Shader" in the F1 menu, if they
+     are not there yet.  The game also works without them.
 """
 import argparse, concurrent.futures, hashlib, os, shutil, subprocess, sys, time, urllib.request, zipfile, zlib
 
@@ -21,6 +23,11 @@ VERSION = '0.1.0'
 
 W64DEVKIT_URL = 'https://github.com/skeeto/w64devkit/releases/download/v2.10.0/w64devkit-x64-2.10.0.7z.exe'
 SDL_URL = 'https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-devel-2.30.10-mingw.zip'
+
+# RetroArch's shaders and the library that runs them.  tools/shaders.txt lists the files, with their checksums
+LIBRASHADER_URL = 'https://github.com/SnowflakePowered/librashader/releases/download/librashader-v0.12.0/librashader-x86_64-windows-v0.12.0-optimized.zip'
+LIBRASHADER_SHA256 = '1890f647c7fbe52d4cc591526db24367caca284996855c4565c6003c7e46f8cc'      # of librashader.dll
+SHADERS_URL = 'https://raw.githubusercontent.com/libretro/slang-shaders/b928704cf8fc74e815509045270bcdbbfce24b29/'
 
 # MAME's checksums (CRC32, size) for the files used
 LUCKYWLD = {
@@ -46,7 +53,7 @@ NAMCOC68 = {'c68.bin': (0xca64550a, 0x8000)}
 
 SOURCES_C = ['src/state.c', 'src/machine.c', 'src/rom.c', 'src/cpu68k_interp.c', 'src/cpu68k_recomp.c', 'src/m6809.c',
              'src/sound.c', 'src/mcu.c', 'src/video.c', 'src/wide.c', 'src/input.c', 'src/devices.c', 'src/main.c',
-             'src/gpu_render.c', 'src/gl_api.c', 'src/present_gl.c', 'src/rawgun_win.c',
+             'src/gpu_render.c', 'src/gl_api.c', 'src/present_gl.c', 'src/shader.c', 'src/rawgun_win.c',
              'third_party/musashi/m68kcpu.c', 'third_party/musashi/m68kops.c', 'third_party/musashi/m68kdasm.c',
              'third_party/musashi/softfloat/softfloat.c',
              'third_party/miniz/miniz.c', 'third_party/miniz/miniz_tdef.c', 'third_party/miniz/miniz_tinfl.c',
@@ -212,6 +219,86 @@ def ensure_sdl(depdir):
     return sdl
 
 
+# ----------------------------------------------------------------------------- shaders
+def sha256(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def get_shader(job):
+    """One file of tools/shaders.txt."""
+    url, dest, sha = job
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                data = r.read()
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(1)
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise BuildError(f'{os.path.basename(dest)} is not the file it should be')
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(dest + '.part', dest)
+
+
+def ensure_shaders(out_dir, rebuild):
+    """librashader.dll and shaders/slang-shaders, next to the game.  Only what is missing; after a new version, or to build again
+    from scratch, everything that differs.  Never stops the build: without them the game has no shaders, and that is all."""
+    if os.name != 'nt':
+        return
+    folder = os.path.join(out_dir, 'shaders', 'slang-shaders')
+    dll = os.path.join(out_dir, 'librashader.dll')
+    stamp = os.path.join(folder, 'version.txt')
+    version = f'{LIBRASHADER_URL}\n{SHADERS_URL}\n'
+    same = False
+    if os.path.isfile(stamp):
+        with open(stamp) as f:
+            same = f.read() == version and not rebuild
+
+    def there(path, sha):
+        return os.path.isfile(path) and (same or sha256(path) == sha)
+    try:
+        if not same and os.path.isfile(stamp):
+            os.remove(stamp)        # comes back at the end, so if a download fails, the next start checks everything again
+        with open(os.path.join(ROOT, 'tools', 'shaders.txt')) as f:
+            files = [line.split() for line in f if line.strip() and not line.startswith('#')]
+        todo = [(SHADERS_URL + p, os.path.join(folder, *p.split('/')), sha) for sha, p in files]
+        todo = [j for j in todo if not there(j[1], j[2])]
+        if todo:
+            say(f'Downloading the shaders ({len(todo)} small file{"" if len(todo) == 1 else "s"})...')
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(get_shader, todo))
+        if not there(dll, LIBRASHADER_SHA256):
+            depdir = os.path.join(ROOT, 'deps')
+            os.makedirs(depdir, exist_ok=True)
+            z = os.path.join(depdir, 'librashader.zip')
+            download(LIBRASHADER_URL, z, 'librashader, which runs the shaders (27 MB)')
+            with zipfile.ZipFile(z) as zf:
+                data = zf.read('librashader.dll')
+            os.remove(z)
+            if hashlib.sha256(data).hexdigest() != LIBRASHADER_SHA256:
+                raise BuildError('librashader.dll is not the file it should be')
+            with open(dll + '.part', 'wb') as f:
+                f.write(data)
+            os.replace(dll + '.part', dll)
+        if not same:
+            with open(stamp, 'w') as f:
+                f.write(version)
+    except Exception as e:
+        say(f'The shaders could not be downloaded: {e}')
+        say('The game works without them. To get them, ' + ('press Set Up Again.' if LAUNCHER_MODE else 'start "Build Lucky and Wild.bat" again.'))
+        return
+    system = os.path.join(os.environ.get('WINDIR', 'C:\\Windows'), 'System32')
+    for name, what in (('D3DX9_43.dll', 'the DirectX runtime of June 2010: https://www.microsoft.com/download/details.aspx?id=8109'),
+                       ('VCRUNTIME140_1.dll', 'the Visual C++ runtime: https://aka.ms/vs/17/release/vc_redist.x64.exe')):
+        if sys.maxsize > 2 ** 32 and not os.path.isfile(os.path.join(system, name)):
+            say(f'The shaders also need {what}')
+
+
 # ----------------------------------------------------------------------------- build
 def run(cmd, env, cwd=ROOT):
     r = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -260,7 +347,7 @@ def build(rom_zip, out_dir, rebuild, jobs):
 
     # 3. compile
     opt = ['-O2', '-march=x86-64-v2']
-    inc = ['-DLW_RECOMP', '-Isrc', '-Ithird_party/musashi', '-Ithird_party/miniz', '-Ithird_party/ymfm/src',
+    inc = ['-DLW_RECOMP', '-Isrc', '-Ithird_party/musashi', '-Ithird_party/miniz', '-Ithird_party/ymfm/src', '-Ithird_party/librashader',
            '-I' + os.path.join(sdl, 'include', 'SDL2'), '-Dmain=SDL_main']
     jobs_list = []
     for s in SOURCES_C:
@@ -330,6 +417,8 @@ def main():
         else:
             say('The game is already built.')
             say('Already built')
+        progress(0.98, 'Checking the shaders')
+        ensure_shaders(out_dir, args.rebuild)
         progress(1.0, 'Ready')
         if not args.no_run:
             say('Starting the game...')

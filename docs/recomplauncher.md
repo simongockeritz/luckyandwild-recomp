@@ -19,9 +19,10 @@ Nothing here changes how `Build Lucky and Wild.bat` works.
 | `launcher\LuckyWild.c` (`LuckyWild.exe`) | `LuckyWild.exe --prepare --game=<zip> --mcu=<zip> --data=<folder>` is the setup step; `LuckyWild.exe --data=<folder>` plays. Double-clicked, it builds the game the first time and then starts it. Not set up: exit code 3. |
 | `tools\build.py` | The setup step itself. With `--data` it prints `progress <0..1> <text>` lines, and `wrong-input game|mcu <reason>` for a bad ROM. |
 
-Everything is made in `<data>\game`: the ROM copies, the built `Play Lucky and Wild.exe`, `build.ok`, and the
-game's settings and saves (`LuckyWild.ini`, `controls.ini`, `nvram\luckywld.nv`, `states\`). The compiler and
-the translated code live in the install folder (`deps\`, `build\`). The built game is never part of a release.
+Everything is made in `<data>\game`: the ROM copies, the built `Play Lucky and Wild.exe`, `build.ok`, the game's
+settings and saves (`LuckyWild.ini`, `controls.ini`, `nvram\luckywld.nv`, `states\`), and the shaders
+(`librashader.dll`, `shaders\`). Only librashader's cache is elsewhere, in `%LOCALAPPDATA%\librashader`. The compiler
+and the translated code live in the install folder (`deps\`, `build\`). The built game is never part of a release.
 
 ## Making a release
 
