@@ -20,7 +20,8 @@ Nothing here changes how `Build Lucky and Wild.bat` works.
 | `tools\build.py` | The setup step itself. With `--data` it prints `progress <0..1> <text>` lines, and `wrong-input game|mcu <reason>` for a bad ROM. |
 
 Everything is made in `<data>\game`: the ROM copies, the built `Play Lucky and Wild.exe`, `build.ok`, and the
-game's settings and saves (`LuckyWild.ini`, `controls.ini`, `nvram\luckywld.nv`, `states\`). The compiler and
+game's settings and saves (`LuckyWild.ini`, `controls.ini`, `nvram\luckywld.nv`, `states\`), and the shaders
+(`librashader.dll`, `shaders\`). The compiler and
 the translated code live in the install folder (`deps\`, `build\`). The built game is never part of a release.
 
 ## Making a release

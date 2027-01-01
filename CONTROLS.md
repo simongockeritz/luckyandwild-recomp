@@ -20,7 +20,7 @@ The wheel turns gradually while a key is held and re-centres when you let go. Th
 
 The game's own crosshair is drawn exactly where the mouse points; the Windows cursor is hidden. To play like a real cabinet, set **Crosshairs** to Hidden in F1.
 
-**Sinden guns:** in F1 options, turn on **Sinden border**. For one gun, leave Gun mode on "Mouse / one Sinden gun". For two guns, set Gun mode to "Two Sinden guns", then pull Lucky's trigger first, then Wild's, to assign them.
+**Sinden guns:** in F1 options, turn on **Sinden border**. For one gun, leave Gun mode on "Mouse / one Sinden gun". For two guns, set Gun mode to "Two Sinden guns", then pull Lucky's trigger first, then Wild's, to assign them. Leave **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
 
 ## Game buttons
 | Action | Key |
@@ -33,7 +33,7 @@ The game's own crosshair is drawn exactly where the mouse points; the Windows cu
 ## Program keys
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, aspect, volume, guns...) |
+| F1 | Options menu (resolution, aspect, shaders, volume, guns...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F3 | Reset the game |
@@ -71,9 +71,13 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Save state slot / Save state / Load state**: 9 slots, also on F5 / F6 / F7.
 
 ## Picture and speed options (F1)
+- **Aspect ratio**: 4:3 (the default), square pixels, stretch, or 16:9 widescreen with more to see at the sides.
+- **Shader**: Off (the default) or a RetroArch shader, for example the look of an old arcade screen. The line at the bottom of the menu says what it does. Any `.slangp` you put in the `shaders` folder is in the list too. Needs OpenGL. The README has more.
+- **Shader picture**: Arcade (the game's own picture) or HD (five times as many columns, for finer outlines).
+- **Screen curve**: flat or curved glass, for the CRT shaders. Not for light guns.
 - **Renderer**: GPU (OpenGL, the default) or CPU. Both draw the same image; the GPU one takes the work off your processor.
 - **Final scaling**: Sharp (nearest, the default) or Smooth.
-- **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144 or Unlimited. This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
+- **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144, Unlimited, or Game rate (one picture per game frame, for G-Sync and FreeSync displays). This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
 - **Game speed**: "Match display" runs one game frame per screen refresh for the smoothest motion (on a 60 Hz screen that is 1% slower than the arcade's 60.61 Hz). "Exact arcade" keeps the original speed.
 
 ## Files it creates
@@ -81,3 +85,4 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - `controls.ini`: keyboard remapping (key names, up to 4 per action)
 - `nvram\luckywld.nv`: the arcade board's saved settings and high scores
 - `states\slot1.lws` ... `slot9.lws`: save states
+- `shaders\error.txt`: why a shader did not work

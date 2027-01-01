@@ -33,8 +33,8 @@ Bandai Namco; they are shown here only to illustrate the project, which includes
   MAME ROM set next to the Namco games that use it)
 - [Python 3](https://www.python.org/downloads/) (tick "Add python.exe to PATH" when installing)
 
-That's all. The C compiler ([w64devkit](https://github.com/skeeto/w64devkit), about 65 MB) and SDL2 are
-downloaded automatically the first time you build. No Visual Studio needed.
+That's all. The C compiler ([w64devkit](https://github.com/skeeto/w64devkit), about 65 MB), SDL2 and the
+[shaders](#shaders) (about 30 MB) are downloaded automatically the first time you build. No Visual Studio needed.
 
 ## Quick start
 
@@ -51,7 +51,7 @@ What happens:
 - **Finds your ROMs.** It looks in the project folder, a `roms` folder inside it, the folder above it and
   your Downloads folder. If it can't find them, a window opens so you can pick them. Your files are only
   copied, never changed or moved, and every file is checked against MAME's checksums.
-- **Downloads the compiler and SDL2** the first time.
+- **Downloads the compiler, SDL2 and the shaders** the first time.
 - **Translates the game's code into C, builds `Play Lucky and Wild.exe` and starts it.** The first build
   takes a few minutes; later builds only redo what changed.
 
@@ -90,7 +90,7 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, renderer, aspect, frame rate, sound, guns, controllers, wheel...) |
+| F1 | Options menu (resolution, renderer, aspect, shaders, frame rate, sound, guns, controllers, wheel...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F2 | Service / test mode |
@@ -102,7 +102,8 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 **Sinden lightgun:** in F1 turn on **Sinden border**. One gun works as a mouse. For two guns set **Gun mode**
 to "Two Sinden guns", then pull Lucky's trigger first and Wild's second.
 
-Turn on **Crosshairs: Hidden** in F1 if you'd rather aim with the light gun alone, as on a real cabinet.
+Turn on **Crosshairs: Hidden** in F1 if you'd rather aim with the light gun alone, as on a real cabinet. Leave
+**Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
 
 **Racing wheel:** F1 > **Racing wheel**, press Enter and follow the steps (turn the wheel, press each pedal).
 Separate, combined and reversed pedals all work; **Wheel sensitivity** adjusts the steering for 900 degree wheels.
@@ -124,10 +125,54 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
   The road, the rotating/zooming backgrounds and the scaled cars are drawn at the higher resolution rather
   than stretched.
 - **Renderer:** GPU (OpenGL) or CPU. Both draw the same image.
-- **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, or stretch. Sharp or smooth scaling.
-- **Display frame rate:** VSync, 60, 120, 144 or unlimited. The game itself always runs at the arcade's
+- **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, stretch, or 16:9 widescreen, which shows
+  more of the scene at the sides while you drive. Sharp or smooth scaling.
+- **Shader:** draws the picture like an old arcade screen or TV, or smooths its pixels. See [Shaders](#shaders).
+- **Display frame rate:** VSync, 60, 120, 144, unlimited, or one picture per game frame for G-Sync and FreeSync
+  displays. The game itself always runs at the arcade's
   60.61 frames per second; **Game speed** chooses between matching your display (smoothest) and exact arcade speed.
 - Volume, mute and pause when the window is in the background.
+
+## Shaders
+
+F1 > **Shader** draws the picture through one of these [RetroArch shaders](https://github.com/libretro/slang-shaders),
+which [librashader](https://github.com/SnowflakePowered/librashader) runs. The menu says in one line what each one does.
+They need OpenGL 3.3; with Shader: Off the picture is the game's own.
+
+| Shader | What you see | Curve |
+|---|---|---|
+| CRT Geom | Old TV look with visible lines, a bit darker | yes |
+| CRT Geom Deluxe | Like CRT Geom, with soft glow and light trails | yes |
+| CRT Royale | Most detailed old TV look, bright, the heaviest one | yes |
+| CRT Guest | Like an old arcade screen, but crisp and bright | yes |
+| CRT Lottes | Old arcade screen, soft and glowing, a bit darker | yes |
+| CRT Light | Thin dark lines, easy on slow graphics cards | yes |
+| CRT Newpixie | Worn-out old TV, blurry, with double images (not for light guns) | yes |
+| Scanlines | Sharp pixels with simple dark lines | |
+| Bilinear | Soft and slightly blurry, no lines | |
+| Sharp bilinear | Clean square pixels, all the same size | |
+| xBRZ | Redraws jagged outlines as smooth lines, like a cartoon | |
+| ScaleFX | Smooths jagged outlines, edges stay crisp | |
+| Your own | Any `.slangp` in the `shaders` folder | |
+
+- **Shader picture:** what the shader gets. It always has 224 lines, like the arcade's. *Arcade* is the game's own
+  picture, 288x224 or at 16:9 384x224. *HD* is drawn at 10x and then averaged to five times as many columns
+  (1440x224 or 1920x224), so outlines and distant things are finer. Bilinear, Sharp bilinear, xBRZ and ScaleFX
+  always get the Arcade picture.
+- **Screen curve:** flat or curved glass, for the shaders marked above. Not for light guns.
+- **Your own:** put the `.slangp` and its files into `shaders` or a folder in it. It looks as its file says; Screen
+  curve does not change it. It can build on one that is there. This `shaders\softer.slangp`, for example, is CRT Geom
+  on a flat screen and with weaker lines:
+
+  ```
+  #reference "slang-shaders/crt/crt-geom.slangp"
+  CURVATURE = "0"
+  scanline_weight = "0.5"
+  ```
+- **If a shader does not work:** the game says why and goes on without it. If `librashader.dll` needs something, it is
+  the [DirectX runtime of June 2010](https://www.microsoft.com/download/details.aspx?id=8109) or the
+  [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which not every PC has. For a mistake in a
+  preset, the full message is in `shaders\error.txt`.
 
 ## How it works
 
@@ -159,7 +204,7 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
 | `tools/recomp68k.py` | The static recompiler |
 | `tools/build.py`, `Build Lucky and Wild.bat` | The build |
 | `launcher/` | `LuckyWild.exe`, the launcher (also used by RecompLauncher) |
-| `third_party/` | Musashi, ymfm, miniz and their licences |
+| `third_party/` | Musashi, ymfm, miniz, the header of librashader, and their licences |
 | `docs/` | Building, RecompLauncher and screenshots |
 
 ## Known limits
@@ -178,7 +223,8 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 ## Credit & thank you
 
 To MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
-for Musashi; Aaron Giles for ymfm; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
+for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; and the SDL and w64devkit
+projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
 
