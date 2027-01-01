@@ -50,6 +50,11 @@ unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory
 int lw_m68k_int_ack(int level)
 {
     int c = running < 0 ? loaded : running;
+    /* The game's raster interrupt (sub CPU, level 2, $18b8) overwrites A6 without saving it, and its road routine keeps a
+       jump address in A6 for two instructions: $218a lea, $218e nop, $2190 jmp.  An interrupt between them sends the CPU
+       into RAM, and road and scenery stay frozen under "ILGL ERR" (it loops at $286a).  So return to the lea, which sets
+       A6 again and does nothing else, as if the interrupt had come just before it. */
+    if (c == 1 && level == 2 && (REG_PC == 0x218e || REG_PC == 0x2190)) REG_PC = 0x218a;
     lw_irq_acked(c, level);
     CPU_INT_LEVEL = (u32)lw_irq_level(c) << 8;
     return M68K_INT_ACK_AUTOVECTOR;
