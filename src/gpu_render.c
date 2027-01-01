@@ -1,7 +1,9 @@
 /* GPU renderer: the whole Lucky & Wild screen is composed in one fragment shader.
- * It follows exactly the same rules as the CPU renderer in video.c (layer order,
- * priorities, ROZ/road/sprite resampling), reading ROMs and video RAM from integer
- * textures.  Output goes to a texture of the internal resolution. */
+ * It follows the same rules as the CPU renderer in video.c (layer order, priorities,
+ * ROZ/road/sprite resampling), but the pictures are not quite the same: at 3x, 5x, 6x,
+ * 7x, 9x and 10x the two round the resampling differently, and the shader gets video
+ * RAM and palette only once, as they are at the end of the picture.  It reads ROMs and
+ * video RAM from integer textures.  Output goes to a texture of the internal resolution. */
 #include "lw.h"
 #include "gpu_frame.h"
 #include "gl_api.h"
@@ -20,7 +22,7 @@ static const char *fs_src =
 "uniform int S, M;\n"
 "uniform usampler2D tChr, tChrMask, tRoz, tRozMask, tSpr, tC123, tRozV, tRoad, tClut;\n"
 "uniform sampler2D tPal;\n"
-"uniform isampler2D tLine, tTiles, tLineList;\n"
+"uniform isampler2D tLine, tTiles, tCell;\n"
 "uniform usampler2D tIdx;\n"
 "const int BLACK = 0x2000;\n"
 "uint f8(usampler2D t, int i)  { return texelFetch(t, ivec2(i & 4095, i >> 12), 0).r; }\n"
@@ -94,7 +96,7 @@ static const char *fs_src =
 "  return true;\n"
 "}\n"
 "\n"
-"ivec4 tile(int t, int f) { int i = t * 4 + f; return texelFetch(tTiles, ivec2(i & 4095, i >> 12), 0); }\n"
+"ivec4 tile(int t, int f) { int i = t * 2 + f; return texelFetch(tTiles, ivec2(i & 4095, i >> 12), 0); }\n"
 "\n"
 "void main() {\n"
 "  int Xt = int(gl_FragCoord.x), Yo = int(gl_FragCoord.y);\n"
@@ -103,39 +105,35 @@ static const char *fs_src =
 "  int pen = BLACK, pri = 0;\n"
 "  if (clip.z != 0 && xn >= clip.x && xn <= clip.y) {\n"
 "    int clx0 = clip.x * S, clx1 = (clip.y + 1) * S - 1;\n"
-"    ivec4 lay[6];\n"
-"    for (int i = 0; i < 6; i++) lay[i] = L(yn, 1 + i);\n"
-"    ivec4 RA = L(yn, 7), RB = L(yn, 8);\n"
-"    ivec4 Z1 = L(yn, 13), Z0 = L(yn, 9);\n"
-"    ivec4 Z1b = L(yn, 14), Z0b = L(yn, 10);\n"
-"    for (int p = 0; p < 16; p++) {\n"
-"      if ((p & 1) == 0) {\n"
-"        for (int i = 0; i < 6; i++) if (lay[i].x == p / 2) { int c; if (c123(xn, lay[i], c)) { pen = c; pri = p; } }\n"
-"      }\n"
-"      if (RA.x != 0 && RA.y == p) { int c; if (road(Xo, yn, RA, RB, clx0, clx1, c)) { pen = c; pri = p; } }\n"
-"      if (Z1.x != 0 && Z1b.x == p) { int c; if (roz(xn, fx, yn, fy, yn, 1, c)) { pen = c; pri = p; } }\n"
-"      if (Z0.x != 0 && Z0b.x == p) { int c; if (roz(xn, fx, yn, fy, yn, 0, c)) { pen = c; pri = p; } }\n"
-"    }\n"
-"    /* sprites: last opaque tile in list order wins */\n"
-"    ivec2 ll = texelFetch(tLineList, ivec2(yn, 0), 0).xy;\n"
+"    /* sprites: of the tiles in this column of the line (16 pixels wide), the last opaque one in draw order is in front */\n"
+"    ivec2 ll = texelFetch(tCell, ivec2((xn + 48) >> 4, yn), 0).xy;\n"      /* 48: LW_WIDE */
 "    int spr = -1;\n"
-"    for (int k = 0; k < ll.y; k++) {\n"
+"    for (int k = ll.y - 1; k >= 0; k--) {\n"
 "      int ix = ll.x + k;\n"
 "      int t = int(texelFetch(tIdx, ivec2(ix & 4095, ix >> 12), 0).r);\n"
-"      ivec4 a = tile(t, 0), b = tile(t, 1), c = tile(t, 2), d = tile(t, 3);\n"
-"      int oy = Yo - a.y * S;\n"
-"      if (oy < 0 || oy >= a.w * S) continue;\n"
-"      if (yn < d.z || yn > d.w) continue;\n"
-"      int X0 = max(max(a.x * S, d.x * S), clx0), X1 = min(min((a.x + a.z) * S - 1, (d.y + 1) * S - 1), clx1);\n"
-"      if (Xo < X0 || Xo > X1) continue;\n"
-"      int srow = ((oy / S) * b.y + ((oy % S) * b.y) / S) >> 16;\n"
-"      if (c.z != 0) srow = 15 - srow;\n"
+"      ivec4 a = tile(t, 0);\n"      /* see gpu_vblank in video.c: two 16-bit numbers in each of a.x, a.y and a.z */
+"      if (xn < (a.x << 16) >> 16 || xn > a.x >> 16 || yn < (a.y << 16) >> 16 || yn > a.y >> 16) continue;\n"
+"      ivec2 d = tile(t, 1).xy;\n"
+"      int srow = ((yn - (a.z >> 16)) * d.y + fy * d.y / S) >> 16;\n"
+"      if ((a.w & 0x800000) != 0) srow = 15 - srow;\n"
 "      if (srow < 0 || srow > 15) continue;\n"
-"      int ox = Xo - a.x * S;\n"
-"      int scol = (((ox / S) * b.x + ((ox % S) * b.x) / S) >> 16) & 15;\n"
-"      if (c.y != 0) scol = 15 - scol;\n"
-"      int v = int(f8(tSpr, b.z * 256 + srow * 16 + scol));\n"
-"      if (v != 255) spr = (c.x << 12) | ((b.w + v) & 0xfff);\n"
+"      int scol = (((xn - ((a.z << 16) >> 16)) * d.x + fx * d.x / S) >> 16) & 15;\n"
+"      if ((a.w & 0x400000) != 0) scol = 15 - scol;\n"
+"      int v = int(f8(tSpr, (a.w & 0x3fff) * 256 + srow * 16 + scol));\n"
+"      if (v != 255) { spr = ((a.w >> 6) & 0xff00) | v; break; }\n"      /* priority, palette, colour */
+"    }\n"
+"    /* the background from front to back, down to the first pixel that is not see-through or to the sprite, which hides what\n"
+"       is behind it.  Only a shadow needs to know what it falls on.  The order of the layers: see gpu_capture_line */\n"
+"    int front = spr >= 0 && (spr & 0xfff) != 0xffe ? spr >> 12 : -1, order = clip.w;\n"
+"    for (int k = 0; k < 9; k++) {\n"
+"      if (k == 4) order = L(yn, 8).z; else if (k == 8) order = L(yn, 8).w;\n"
+"      int it = order & 0xff, p = it >> 4, kind = it & 15, c; order >>= 8;\n"
+"      if (it == 0xff || p <= front) break;\n"
+"      bool solid;\n"
+"      if (kind < 6) solid = c123(xn, L(yn, 1 + kind), c);\n"
+"      else if (kind == 6) solid = road(Xo, yn, L(yn, 7), L(yn, 8), clx0, clx1, c);\n"
+"      else solid = roz(xn, fx, yn, fy, yn, 8 - kind, c);\n"
+"      if (solid) { pen = c; pri = p; break; }\n"
 "    }\n"
 "    if (spr >= 0) {\n"
 "      int srcpri = spr >> 12, col = spr & 0xfff;\n"
@@ -149,7 +147,7 @@ static const char *fs_src =
 "}\n";
 
 static GLuint prog, vao, fbo, out_tex;
-static GLuint t_chr, t_chrmask, t_roz, t_rozmask, t_spr, t_c123, t_rozv, t_road, t_clut, t_pal, t_line, t_tiles, t_linelist, t_idx;
+static GLuint t_chr, t_chrmask, t_roz, t_rozmask, t_spr, t_c123, t_rozv, t_road, t_clut, t_pal, t_line, t_tiles, t_cell, t_idx;
 static int out_w, out_h, cur_scale;
 static char gpu_err[512];
 
@@ -202,8 +200,8 @@ int lw_gpu_init(const lw_roms *r)
     t_road = mk_tex(GL_R16UI, 4096, 16, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     t_pal = mk_tex(GL_RGBA8, 4096, 3, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
     t_line = mk_tex(GL_RGBA32I, LW_GPU_LINE_INTS / 4, LW_VIS_H, GL_RGBA_INTEGER, GL_INT, NULL);
-    t_tiles = mk_tex(GL_RGBA32I, 4096, LW_GPU_MAX_TILES * 4 / 4096, GL_RGBA_INTEGER, GL_INT, NULL);
-    t_linelist = mk_tex(GL_RG32I, LW_VIS_H, 1, GL_RG_INTEGER, GL_INT, NULL);
+    t_tiles = mk_tex(GL_RGBA32I, 4096, LW_GPU_MAX_TILES * 2 / 4096, GL_RGBA_INTEGER, GL_INT, NULL);
+    t_cell = mk_tex(GL_RG32I, LW_GPU_COLS, LW_VIS_H, GL_RG_INTEGER, GL_INT, NULL);
     t_idx = mk_tex(GL_R16UI, 4096, LW_GPU_MAX_IDX / 4096, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     glGenFramebuffers(1, &fbo);
     GLenum e = glGetError();
@@ -243,11 +241,10 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale)
     memcpy(pal, f->palette, sizeof f->palette);
     upload(t_pal, 4096, 3, GL_BGRA, GL_UNSIGNED_BYTE, pal);
     upload(t_line, LW_GPU_LINE_INTS / 4, LW_VIS_H, GL_RGBA_INTEGER, GL_INT, f->line);
-    int trows = (f->ntiles * 4 + 4095) / 4096;
+    int trows = (f->ntiles * 2 + 4095) / 4096;
     if (trows > 0) upload(t_tiles, 4096, trows, GL_RGBA_INTEGER, GL_INT, f->tiles);
-    upload(t_linelist, LW_VIS_H, 1, GL_RG_INTEGER, GL_INT, f->line_list);
-    int nidx = f->line_list[LW_VIS_H - 1][0] + f->line_list[LW_VIS_H - 1][1];
-    int irows = (nidx + 4095) / 4096;
+    upload(t_cell, LW_GPU_COLS, LW_VIS_H, GL_RG_INTEGER, GL_INT, f->cell);
+    int irows = (f->nidx + 4095) / 4096;
     if (irows > 0) upload(t_idx, 4096, irows, GL_RED_INTEGER, GL_UNSIGNED_SHORT, f->idx);
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -258,7 +255,7 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale)
     struct { GLuint t; const char *n; } binds[] = {
         { t_chr, "tChr" }, { t_chrmask, "tChrMask" }, { t_roz, "tRoz" }, { t_rozmask, "tRozMask" }, { t_spr, "tSpr" },
         { t_c123, "tC123" }, { t_rozv, "tRozV" }, { t_road, "tRoad" }, { t_clut, "tClut" }, { t_pal, "tPal" },
-        { t_line, "tLine" }, { t_tiles, "tTiles" }, { t_linelist, "tLineList" }, { t_idx, "tIdx" } };
+        { t_line, "tLine" }, { t_tiles, "tTiles" }, { t_cell, "tCell" }, { t_idx, "tIdx" } };
     for (int i = 0; i < (int)(sizeof binds / sizeof binds[0]); i++) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, binds[i].t);

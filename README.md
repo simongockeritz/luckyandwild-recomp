@@ -106,7 +106,9 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
 - **Internal resolution** from 1x (288x224, the arcade's own) to 10x (2880x2240), or Auto to match your screen.
   The road, the rotating/zooming backgrounds and the scaled cars are drawn at the higher resolution rather
   than stretched.
-- **Renderer:** GPU (OpenGL) or CPU. Both draw the same image.
+- **Renderer:** GPU (OpenGL) or CPU. Their pictures are almost the same. At 3x, 5x, 6x, 7x, 9x and 10x about 0.5 to 1.5%
+  of the pixels differ, because the two round differently, and the GPU shows a few changes, such as the countdown and
+  the scores, one picture earlier.
 - **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, stretch, or 16:9 widescreen, which shows
   more of the scene at the sides while you drive. Sharp or smooth scaling.
 - **Shader:** draws the picture like an old arcade screen or TV, or smooths its pixels. See [Shaders](#shaders).

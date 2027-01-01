@@ -12,7 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define BLACK_PEN 0x2000
+#define PEN_BLACK 0x2000       /* not BLACK_PEN: windows.h has one of its own, and from there on that one counted */
 
 static int S = 1;              /* scale factor */
 static int M;                  /* 16:9: extra native columns on each side of the output (0 at 4:3) */
@@ -439,7 +439,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
     widen_window(&cminx, &cmaxx);
     bool visible = yn >= cminy && yn <= cmaxy && cminx <= cmaxx;
-    u32 black = palette_rgb[BLACK_PEN];
+    u32 black = palette_rgb[PEN_BLACK];
     if (!visible) {
         for (int Y = Y0; Y < Y1; Y++) { u32 *out = frame + (size_t)Y * OW; for (int X = 0; X < OW; X++) out[X] = black; }
         return;
@@ -461,7 +461,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
 
     for (int Y = Y0; Y < Y1; Y++) {
         u16 *pen = rb->pen + M * S; u8 *pri = rb->pri + M * S;
-        for (int X = 0; X < OW; X++) { rb->pen[X] = BLACK_PEN; rb->pri[X] = 0; }
+        for (int X = 0; X < OW; X++) { rb->pen[X] = PEN_BLACK; rb->pri[X] = 0; }
         for (int k = 0; k < ni; k++) {
             layer_item *it = &items[k];
             if (it->kind == 0) {
@@ -489,7 +489,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
             }
         }
         u32 *out = frame + (size_t)Y * OW;
-        for (int X = 0; X < OW; X++) { u16 pn = rb->pen[X]; out[X] = palette_rgb[pn >= BLACK_PEN ? BLACK_PEN : pn]; }
+        for (int X = 0; X < OW; X++) { u16 pn = rb->pen[X]; out[X] = palette_rgb[pn >= PEN_BLACK ? PEN_BLACK : pn]; }
     }
 }
 
@@ -611,20 +611,21 @@ static void render_rows_parallel(lw_machine *m, int Y0, int Y1)
 }
 
 /* ---------------- GPU renderer support ----------------
- * In GPU mode the CPU only gathers what the shader needs: per-line register state
- * (captured at the same moments the CPU renderer would draw), and at vblank a copy of
- * video RAM, the palette and the sprite tile list that was live during the frame. */
+ * In GPU mode the CPU gathers what the shader needs: per-line register state and the
+ * order of the layers (at the same moments the CPU renderer would draw), and at vblank
+ * a copy of video RAM, the palette and the sprite tiles that were live during the
+ * frame, sorted into columns of 16 pixels. */
 #include "gpu_frame.h"
 static int gpu_mode;
-static lw_gpu_frame gpu_cur, gpu_done;
-static bool gpu_have_frame;
+static lw_gpu_frame gpu_buf[2], *gpu_cur = &gpu_buf[0];       /* the frame that is being made */
+static const lw_gpu_frame *gpu_done;                          /* the last whole one, in the other buffer.  NULL: there is none yet */
 
 void lw_video_set_gpu(int on) { gpu_mode = on; }
 int lw_video_gpu(void) { return gpu_mode; }
 
 static void gpu_capture_line(lw_machine *m, int yn)
 {
-    s32 *L = gpu_cur.line[yn];
+    s32 *L = gpu_cur->line[yn];
     memset(L, 0, sizeof(s32) * LW_GPU_LINE_INTS);
     int cminx = m->v.c116_regs[0] - 0x4a, cmaxx = m->v.c116_regs[1] - 0x4a - 1;
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
@@ -662,39 +663,74 @@ static void gpu_capture_line(lw_machine *m, int yn)
         Z[8] = (s32)p->startx; Z[9] = (s32)p->starty; Z[10] = (s32)p->incxx; Z[11] = (s32)p->incxy;
         Z[12] = (s32)p->incyx; Z[13] = (s32)p->incyy;
     }
+    /* the layers of this line from front to back, the other way round than items[] in render_line.  A byte each:
+       priority << 4 | layer (0-5 tilemaps, 6 road, 7 ROZ 1, 8 ROZ 0), and 0xff for no more */
+    u8 order[12]; int n = 0;
+    for (int pri = 15; pri >= 0; pri--) {
+        for (int w = 0; w < 2; w++) if (roz[w].enabled && roz[w].priority == pri) order[n++] = (u8)(pri << 4 | (8 - w));
+        if (road.enabled && road.pri == pri) order[n++] = (u8)(pri << 4 | 6);
+        if (!(pri & 1)) for (int i = 5; i >= 0; i--) if (L[4 + i * 4] == pri / 2) order[n++] = (u8)(pri << 4 | i);
+    }
+    memset(order + n, 0xff, sizeof order - n);
+    memcpy(&L[3], order, 4); memcpy(&L[34], order + 4, 8);      /* in numbers that were free */
 }
+
+/* Which sprite tiles are in which columns of a line, so that the shader looks at these only.  line_tiles has them for the
+   whole line; the order stays */
+static void gpu_sprite_cells(lw_gpu_frame *f)
+{
+    static u8 first[MAX_TILES], last[MAX_TILES];      /* the columns a tile is in; first > last: none */
+    for (int t = 0; t < ntiles; t++) {
+        int x0 = (s16)f->tiles[t][0], x1 = f->tiles[t][0] >> 16;
+        if (x0 < -M) x0 = -M;
+        if (x1 > LW_VIS_W - 1 + M) x1 = LW_VIS_W - 1 + M;
+        first[t] = (u8)(x0 > x1 ? 1 : (x0 + LW_WIDE) >> 4); last[t] = (u8)(x0 > x1 ? 0 : (x1 + LW_WIDE) >> 4);
+    }
+    int all = 0, n = 0;
+    for (int y = 0; y < LW_VIS_H; y++) for (int k = 0; k < line_count[y]; k++) { int t = line_tiles[y][k]; all += last[t] - first[t] + 1; }
+    for (int y = 0; y < LW_VIS_H; y++) {
+        const u16 *list = line_tiles[y]; int count = line_count[y], at[LW_GPU_COLS] = { 0 };
+        if (all > LW_GPU_MAX_IDX) {       /* too many (the game needs at most three fifths): every column gets the list of the whole line, which only takes longer.  If even those do not fit, the lowest lines lose sprites */
+            if (count > LW_GPU_MAX_IDX - n) count = LW_GPU_MAX_IDX - n;
+            for (int c = 0; c < LW_GPU_COLS; c++) { f->cell[y][c][0] = n; f->cell[y][c][1] = count; }
+            for (int k = 0; k < count; k++) f->idx[n++] = list[k];
+            continue;
+        }
+        for (int k = 0; k < count; k++) for (int c = first[list[k]]; c <= last[list[k]]; c++) at[c]++;
+        for (int c = 0; c < LW_GPU_COLS; c++) { int len = at[c]; f->cell[y][c][0] = at[c] = n; f->cell[y][c][1] = len; n += len; }
+        for (int k = 0; k < count; k++) for (int c = first[list[k]]; c <= last[list[k]]; c++) f->idx[at[c]++] = list[k];
+    }
+    f->nidx = n;
+}
+
+static s32 pair(int a, int b) { return (s32)(((u32)a & 0xffff) | (u32)b << 16); }
 
 static void gpu_vblank(lw_machine *m)
 {
+    lw_gpu_frame *f = gpu_cur;
     /* sprite list that was drawn during this frame */
-    gpu_cur.ntiles = ntiles;
-    int nidx = 0;
+    f->ntiles = ntiles;
     for (int t = 0; t < ntiles; t++) {
         const spr_tile *st = &tiles[t];
-        s32 *T = gpu_cur.tiles[t];
-        T[0] = st->x; T[1] = st->y; T[2] = st->w; T[3] = st->h;
-        T[4] = (s32)st->dx; T[5] = (s32)st->dy; T[6] = st->code & 0x3fff; T[7] = st->pal;
-        T[8] = st->pri; T[9] = st->flipx; T[10] = st->flipy; T[11] = 0;
-        T[12] = st->cx0; T[13] = st->cx1; T[14] = st->cy0; T[15] = st->cy1;
+        s32 *T = f->tiles[t];
+        /* what its clip window leaves of it: columns x0 to x1, lines y0 to y1 */
+        int x0 = st->x > st->cx0 ? st->x : st->cx0, x1 = st->x + st->w - 1 < st->cx1 ? st->x + st->w - 1 : st->cx1;
+        int y0 = st->y > st->cy0 ? st->y : st->cy0, y1 = st->y + st->h - 1 < st->cy1 ? st->y + st->h - 1 : st->cy1;
+        T[0] = pair(x0, x1); T[1] = pair(y0, y1); T[2] = pair(st->x, st->y);
+        T[3] = (st->code & 0x3fff) | (st->pal >> 8) << 14 | st->pri << 18 | st->flipx << 22 | st->flipy << 23;
+        T[4] = (s32)st->dx; T[5] = (s32)st->dy; T[6] = T[7] = 0;
     }
-    for (int y = 0; y < LW_VIS_H; y++) {
-        gpu_cur.line_list[y][0] = nidx;
-        int n = line_count[y];
-        if (nidx + n > LW_GPU_MAX_IDX) n = LW_GPU_MAX_IDX - nidx;
-        for (int k = 0; k < n; k++) gpu_cur.idx[nidx++] = line_tiles[y][k];
-        gpu_cur.line_list[y][1] = n;
-    }
-    memcpy(gpu_cur.c123_vram[0], m->v.c123_vram, sizeof gpu_cur.c123_vram[0]);
-    if (W) lw_wide_tilemaps(m, gpu_cur.c123_vram[1]);
-    memcpy(gpu_cur.roz_vram, m->v.roz_vram, sizeof gpu_cur.roz_vram);
-    memcpy(gpu_cur.road, m->v.road, sizeof gpu_cur.road);
-    for (int i = 0; i < 0x2000; i++) gpu_cur.palette[i] = palette_rgb[i];
-    gpu_cur.palette[0x2000] = 0xff000000u;
-    gpu_done = gpu_cur;
-    gpu_have_frame = true;
+    gpu_sprite_cells(f);
+    memcpy(f->c123_vram[0], m->v.c123_vram, sizeof f->c123_vram[0]);
+    if (W) lw_wide_tilemaps(m, f->c123_vram[1]);
+    memcpy(f->roz_vram, m->v.roz_vram, sizeof f->roz_vram);
+    memcpy(f->road, m->v.road, sizeof f->road);
+    for (int i = 0; i < 0x2000; i++) f->palette[i] = palette_rgb[i];
+    f->palette[0x2000] = 0xff000000u;
+    gpu_done = f; gpu_cur = &gpu_buf[f == &gpu_buf[0]];       /* the next frame goes into the other one */
 }
 
-const lw_gpu_frame *lw_video_gpu_frame(void) { return gpu_have_frame ? &gpu_done : NULL; }
+const lw_gpu_frame *lw_video_gpu_frame(void) { return gpu_done; }
 
 /* ---------------- public ---------------- */
 void lw_video_init(void)
@@ -722,7 +758,7 @@ static void update_palette(lw_machine *m)
 {
     for (int i = 0; i < 0x2000; i++)
         palette_rgb[i] = 0xff000000u | (u32)m->v.pal_r[i] << 16 | (u32)m->v.pal_g[i] << 8 | m->v.pal_b[i];
-    palette_rgb[BLACK_PEN] = 0xff000000u;
+    palette_rgb[PEN_BLACK] = 0xff000000u;
 }
 
 void lw_video_begin_frame(lw_machine *m)
