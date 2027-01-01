@@ -16,6 +16,7 @@
 #include "librashader.h"
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
 #endif
 #include <stdarg.h>
 #include <stdio.h>
@@ -47,9 +48,8 @@ static const struct preset {
 #define BUILT_IN (int)(sizeof presets / sizeof presets[0])
 
 /* the player's own: every other .slangp in the shaders folder */
-#define MAX_OWN 200
-static struct own { char file[260], name[40]; } own[MAX_OWN];
-static int nown;
+static struct own { char file[260], name[40]; } *own;
+static int nown, own_room;
 
 static char base[1024];
 static void *(*getproc)(const char *name);
@@ -62,6 +62,7 @@ const char *shd_name(int i) { const struct preset *p = built_in(i); return p ? p
 const char *shd_about(int i) { const struct preset *p = built_in(i); return p ? p->about : i > 0 && i < shd_count() ? "your own preset" : "the picture as the game draws it"; }
 bool shd_arcade_only(int i) { const struct preset *p = built_in(i); return p && p->arcade; }
 bool shd_has_curve(int i) { const struct preset *p = built_in(i); return p && (p->curve[0].name || p->curved_path); }
+bool shd_own(int i) { return i > BUILT_IN && i < shd_count(); }
 bool shd_moves(int i) { const struct preset *p = built_in(i); return p && p->moves; }
 
 int shd_find(const char *id)
@@ -86,14 +87,15 @@ static void scan_folder(const char *folder, int depth)
         if (d.cFileName[0] == '.' || !WideCharToMultiByte(CP_UTF8, 0, d.cFileName, -1, name, sizeof name, NULL, NULL)) continue;
         int len = snprintf(file, sizeof file, "%s%s", folder, name);
         if (len >= (int)sizeof own[0].file - 1) continue;
-        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { strcat(file, "/"); if (depth < 6) scan_folder(file, depth + 1); continue; }
-        if (len < 7 || _stricmp(file + len - 7, ".slangp") || nown == MAX_OWN) continue;
+        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { strcat(file, "/"); if (depth < 16) scan_folder(file, depth + 1); continue; }
+        if (len < 7 || _stricmp(file + len - 7, ".slangp")) continue;
         bool known = false;
         for (int i = 0; i < BUILT_IN; i++) for (int k = 0; k < 2; k++) {
             const char *p = k ? presets[i].curved_path : presets[i].path; char full[200];
             if (p) { snprintf(full, sizeof full, SET "%s.slangp", p); known |= !_stricmp(full, file); }
         }
         if (known) continue;
+        if (nown == own_room) { void *more = realloc(own, (own_room + 256) * sizeof *own); if (!more) break; own = more; own_room += 256; }
         struct own *o = &own[nown++]; const char *stem = strrchr(file, '/');
         memcpy(o->file, file, len + 1);
         snprintf(o->name, sizeof o->name, "%.*s", (int)strlen(stem ? stem + 1 : file) - 7, stem ? stem + 1 : file);
@@ -108,13 +110,44 @@ void shd_scan(void)
     nown = 0;
 #ifdef _WIN32
     scan_folder("", 0);
-    qsort(own, nown, sizeof own[0], by_name);
+    if (nown) qsort(own, nown, sizeof own[0], by_name);
 #endif
+}
+
+/* a text file in the shaders folder; mode NULL: delete it */
+static FILE *text_file(const char *name, const char *mode)
+{
+    char path[1100]; snprintf(path, sizeof path, "%sshaders/%s", base, name);
+#ifdef _WIN32
+    wchar_t w[1100], m[4]; widen(w, 1100, path);
+    if (!mode) { _wremove(w); return NULL; }
+    widen(m, 4, mode); return _wfopen(w, m);
+#else
+    return mode ? fopen(path, mode) : (remove(path), NULL);
+#endif
+}
+
+/* A faulty shader can end the game, or hang the graphics driver until the PC has to be switched off.  So its name is in this file from
+   the moment it is loaded until its first picture is there.  If the file is still there at the next start, that shader stays off */
+#define LOADING "loading.txt"
+static char suspect[sizeof own[0].file];
+
+static void note_loading(const char *id)        /* NULL: it is done */
+{
+    FILE *f = text_file(LOADING, id ? "w" : NULL);
+    if (!f) return;
+    fprintf(f, "%s\n", id); fflush(f);
+#ifdef _WIN32
+    _commit(_fileno(f));                        /* not only in Windows' memory */
+#endif
+    fclose(f);
 }
 
 void shd_init(const char *base_dir, void *(*gp)(const char *name))
 {
     snprintf(base, sizeof base, "%s", base_dir); getproc = gp;
+    FILE *f = text_file(LOADING, "r");
+    if (f) { if (!fgets(suspect, sizeof suspect, f)) suspect[0] = 0; suspect[strcspn(suspect, "\r\n")] = 0; fclose(f); note_loading(NULL); }
     shd_scan();
 }
 
@@ -142,12 +175,7 @@ static bool failed(const char *what, libra_error_t e)
 {
     if (!e) return false;
     char *text = NULL; p_error_write(e, &text);
-    char path[1100]; snprintf(path, sizeof path, "%sshaders/error.txt", base);
-#ifdef _WIN32
-    wchar_t w[1100]; widen(w, 1100, path); FILE *f = _wfopen(w, L"w");
-#else
-    FILE *f = fopen(path, "w");
-#endif
+    FILE *f = text_file("error.txt", "w");
     if (f) { fprintf(f, "%s\n%s\n", what, text ? text : "unknown error"); fclose(f); }
     fail("%s does not work%s", what, f ? ": see shaders/error.txt" : "");
     if (text) p_error_free_string(&text);
@@ -205,6 +233,7 @@ static void unload(void)
 {
     if (chain) { libra_error_t e = p_gl_filter_chain_free(&chain); if (e) p_error_free(&e); tidy(); }
     chain = NULL; loaded[0] = 0;
+    note_loading(NULL);
 }
 
 static void set(const char *name, float value)
@@ -216,6 +245,9 @@ static void set(const char *name, float value)
 bool shd_load(int i, bool curved)
 {
     problem[0] = 0;
+    bool ended = suspect[0] && !strcmp(suspect, shd_id(i));
+    suspect[0] = 0;                             /* only at the start: picked in the menu, it gets another chance */
+    if (ended) { unload(); return fail("%s ended the game last time", shd_name(i)); }
     if (i <= 0 || i >= shd_count()) { unload(); return i == 0 || fail("there is no such preset in the shaders folder"); }
     char file[300]; const struct preset *p = built_in(i);
     if (p) snprintf(file, sizeof file, SET "%s.slangp", curved && p->curved_path ? p->curved_path : p->path);
@@ -231,11 +263,12 @@ bool shd_load(int i, bool curved)
         if (GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) return fail("shaders/%s is missing", file);
 #endif
         libra_shader_preset_t preset = NULL;
-        if (failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))) return false;
         filter_chain_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .glsl_version = 330 };
-        bool bad = failed(shd_name(i), p_gl_filter_chain_create(&preset, (libra_gl_loader_t)getproc, &opt, &chain));
+        note_loading(shd_id(i));
+        bool bad = failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))
+                || failed(shd_name(i), p_gl_filter_chain_create(&preset, (libra_gl_loader_t)getproc, &opt, &chain));
         tidy();
-        if (bad) { chain = NULL; return false; }
+        if (bad) { chain = NULL; unload(); return false; }
         snprintf(loaded, sizeof loaded, "%s", file); pictures = 0;
     }
     cur = p; redraw = true;
@@ -270,20 +303,27 @@ static GLuint target(GLuint *tex, int *tw, int *th, int w, int h)
     return *tex;
 }
 
+static void draw_into(GLuint tex)
+{
+    static GLuint fbo;
+    if (!fbo) glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+}
+
 /* w x h pixels, h a multiple of 224, become w/2 x 224 */
 static GLuint average(GLuint tex, int w, int h)
 {
-    static GLuint prog, vao, fbo, out; static int ow, oh;
+    static GLuint prog, vao, out; static int ow, oh;
     if (!prog) {
         GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram(); GLint ok = 0;
         glShaderSource(v, 1, &vs_src, NULL); glCompileShader(v); glShaderSource(f, 1, &fs_src, NULL); glCompileShader(f);
         glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p); glGetProgramiv(p, GL_LINK_STATUS, &ok);
         if (!ok) { fail("the HD picture cannot be made"); unload(); return 0; }
-        prog = p; glGenVertexArrays(1, &vao); glGenFramebuffers(1, &fbo);
+        prog = p; glGenVertexArrays(1, &vao);
     }
     target(&out, &ow, &oh, w / 2, LW_VIS_H);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
+    draw_into(out);
     glViewport(0, 0, ow, oh); glDisable(GL_BLEND);
     glUseProgram(prog); glBindVertexArray(vao);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
@@ -304,19 +344,29 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     if (cur && cur->aspect) set("aspect_y", aspect_y);
     aspect = aspect_y;
     if (h > LW_VIS_H) { tex = average(tex, w, h); w /= 2; h = LW_VIS_H; if (!tex) return 0; }
-    /* librashader reads it with filters that need all mipmaps.  Without them everything comes out black */
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glGenerateMipmap(GL_TEXTURE_2D);
+    /* librashader reads it with filters for a picture with smaller copies of itself (mipmaps).  This one has none and has to say so, or
+       everything comes out black.  It must not have any: in a small window the shader would get one of them, with 112 lines */
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     /* some build on the picture before, and the first one is black then.  While the game stands still, as in the menu, no other
        would follow: so after a change they get the same picture a few times */
     int runs = !pictures || w != lw || h != lh || out_w != ow || out_h != oh ? 4 : 1;
     lw = w; lh = h;
     target(&out, &ow, &oh, out_w, out_h);
+    bool first = !pictures;
+    if (first) { draw_into(out); glClearColor(1, 0, 1, 0.5f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); }      /* no shader leaves this */
 
     libra_image_gl_t from = { tex, GL_RGBA8, (u32)w, (u32)h }, to = { out, GL_RGBA8, (u32)out_w, (u32)out_h };
     frame_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .frame_direction = 1, .total_subframes = 1, .current_subframe = 1,
                            .aspect_ratio = (float)out_w / (float)out_h, .frames_per_second = (float)LW_FPS, .frametime_delta = 16, .brightness_nits = 200 };
     bool bad = false;
     while (runs-- && !bad) bad = failed("this shader", p_gl_filter_chain_frame(&chain, pictures++, from, to, NULL, NULL, &opt));
+    if (first && !bad) {
+        /* A preset without a single shader, for example with a misspelled first line, draws nothing and reports nothing.
+           Reading a pixel also waits until the graphics card has really done it */
+        u8 px[4] = { 0 }; draw_into(out); glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        if (px[0] == 255 && !px[1] && px[2] == 255 && (px[3] == 127 || px[3] == 128)) bad = !fail("there is no shader in this preset");
+        note_loading(NULL);
+    }
     tidy();
     redraw = false;
     if (bad) unload();

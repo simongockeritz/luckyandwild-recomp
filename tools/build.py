@@ -245,9 +245,9 @@ def get_shader(job):
     os.replace(dest + '.part', dest)
 
 
-def ensure_shaders(out_dir):
-    """librashader.dll and shaders/slang-shaders, next to the game.  Only what is missing, or everything that differs after a
-    new version.  Never stops the build: without them the game has no shaders, and that is all."""
+def ensure_shaders(out_dir, rebuild):
+    """librashader.dll and shaders/slang-shaders, next to the game.  Only what is missing; after a new version, or to build again
+    from scratch, everything that differs.  Never stops the build: without them the game has no shaders, and that is all."""
     if os.name != 'nt':
         return
     folder = os.path.join(out_dir, 'shaders', 'slang-shaders')
@@ -257,7 +257,7 @@ def ensure_shaders(out_dir):
     same = False
     if os.path.isfile(stamp):
         with open(stamp) as f:
-            same = f.read() == version
+            same = f.read() == version and not rebuild
 
     def there(path, sha):
         return os.path.isfile(path) and (same or sha256(path) == sha)
@@ -288,7 +288,7 @@ def ensure_shaders(out_dir):
                 f.write(version)
     except Exception as e:
         say(f'The shaders could not be downloaded: {e}')
-        say('The game works without them. Run this again to get them.')
+        say('The game works without them. To get them, ' + ('press Set Up Again.' if LAUNCHER_MODE else 'start "Build Lucky and Wild.bat" again.'))
         return
     system = os.path.join(os.environ.get('WINDIR', 'C:\\Windows'), 'System32')
     for name, what in (('D3DX9_43.dll', 'the DirectX runtime of June 2010: https://www.microsoft.com/download/details.aspx?id=8109'),
@@ -416,7 +416,7 @@ def main():
             say('The game is already built.')
             say('Already built')
         progress(0.98, 'Checking the shaders')
-        ensure_shaders(out_dir)
+        ensure_shaders(out_dir, args.rebuild)
         progress(1.0, 'Ready')
         if not args.no_run:
             say('Starting the game...')

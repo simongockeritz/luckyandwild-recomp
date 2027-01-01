@@ -391,6 +391,7 @@ static void drop_failed_shader(void)
     if (!shader_failed) return;
     osd("Shader is Off: %s", shd_problem()); osd_until += 5000;
     snprintf(cfg.shader, sizeof cfg.shader, "off"); shader_failed = false; shader = 0;
+    save_settings();
 }
 
 static int own_scale(void) { return cfg.internal_scale > 0 ? cfg.internal_scale : auto_scale; }
@@ -424,8 +425,7 @@ static void sync_scale(void)
 
 static void ensure_texture(void)
 {
-    int s = effective_scale();
-    if (lw_video_scale() != s) lw_video_set_scale(s);
+    sync_scale();
     sync_wide();
     if (use_gl) return;
     int w, h; lw_video_frame(&w, &h);
@@ -541,7 +541,8 @@ static void menu_label(int i, char *out, size_t n)
     case M_SHADER: snprintf(out, n, "Shader                %.*s%s", shader_failed ? 24 : 40, sh < 0 ? cfg.shader : shd_name(sh), shader_failed ? " (does not work)" : shd_moves(sh) ? " (not for light guns)" : ""); break;
     case M_SHPIC: { int w = LW_VIS_W + 2 * lw_video_margin(); bool hd = cfg.shader_picture && !shd_arcade_only(sh);
         snprintf(out, n, "Shader picture        %s (%dx%d)%s", hd ? "HD" : "Arcade", hd ? w * SHD_HD_SCALE / 2 : w, LW_VIS_H, shd_arcade_only(sh) ? ", always with this shader" : ""); break; }
-    case M_CURVE: snprintf(out, n, "Screen curve          %s (%s)", cfg.screen_curve ? "On" : "Off", sh > 0 && !shd_has_curve(sh) ? "this shader has none" : cfg.screen_curve ? "not for light guns" : "On: not for light guns"); break;
+    case M_CURVE: if (shd_own(sh)) snprintf(out, n, "Screen curve          As in your own preset (light guns: flat)");
+        else snprintf(out, n, "Screen curve          %s (%s)", cfg.screen_curve ? "On" : "Off", sh > 0 && !shd_has_curve(sh) ? "this shader has none" : cfg.screen_curve ? "not for light guns" : "On: not for light guns"); break;
     case M_VSYNC: { static const char *c[6] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited", "Game rate (G-Sync / FreeSync)" };
         snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 6]); break; }
     case M_CROSSHAIR: snprintf(out, n, "Crosshairs            %s", cfg.hide_crosshair ? "Hidden (light gun)" : "Shown"); break;
@@ -600,7 +601,7 @@ static void close_menu(void)
 static void menu_change(int i, int dir)
 {
     switch (i) {
-    case M_RENDER: cfg.renderer = !cfg.renderer; lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); break;
+    case M_RENDER: cfg.renderer = !cfg.renderer; lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); if (!steps) steps = 1; break;      /* the other one has no picture yet */
     case M_SPEED: cfg.game_speed = !cfg.game_speed; break;
     case M_CORE: lw_recomp_enabled = !lw_recomp_enabled; osd("68000 code: %s", lw_recomp_enabled ? "recompiled" : "interpreted"); break;
     case M_RES: cfg.internal_scale += dir; if (cfg.internal_scale < 0) cfg.internal_scale = 10; if (cfg.internal_scale > 10) cfg.internal_scale = 0; break;
@@ -863,7 +864,7 @@ static void present(void)
         }
         new_frame = false;
         unsigned shaded = 0;
-        if (shader && tex_id && game_rect.w > 0 && game_rect.h > 0) {
+        if (shader && tex_id && game_rect.w > 0 && game_rect.h >= LW_VIS_H) {      /* with fewer lines some shaders divide by zero */
             float shape = cfg.aspect == 3 ? 0.5625f : cfg.aspect == 0 ? 0.75f : (float)game_rect.h / game_rect.w;
             shaded = shd_draw(tex_id, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, fresh, game_rect.w, game_rect.h, shape > 1 ? 1 : shape);
             if (!shaded) { shader_failed = true; if (menu_open) shader = 0; else drop_failed_shader(); }

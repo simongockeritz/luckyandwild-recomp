@@ -17,6 +17,7 @@ const char *shd_name(int i);
 const char *shd_about(int i);   /* one line */
 bool shd_arcade_only(int i);    /* always gets the 1x picture */
 bool shd_has_curve(int i);
+bool shd_own(int i);            /* one of the player's own: nothing is known about it */
 bool shd_moves(int i);          /* things are not where the game draws them, even on a flat screen */
 
 /* makes this shader the current one.  False if it does not work; then there is none, and shd_problem() says why */

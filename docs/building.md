@@ -9,8 +9,9 @@
 3. builds `build\rcinfo.dll` (Musashi's disassembler and cycle table, used by the recompiler);
 4. runs `tools\recomp68k.py`, which writes the translated game code to `build\gen\rc_master.c` and `rc_slave.c`;
 5. compiles everything into `Play Lucky and Wild.exe` (one file, no DLLs needed) and writes `build.ok`;
-6. downloads `librashader.dll` and the shaders (into `shaders\slang-shaders`) if they are missing. The files and their
-   checksums are in `tools\shaders.txt`. Without them only the option **Shader** in the F1 menu does not work.
+6. downloads `librashader.dll` and the shaders (into `shaders\slang-shaders`) if they are missing, with `--rebuild` also
+   those that were changed or damaged. The checksums of the shader files are in `tools\shaders.txt`, that of librashader
+   is in `tools\build.py`. Without them only the option **Shader** in the F1 menu does not work.
 
 Options: `python tools\build.py --rebuild` (from scratch), `--no-run`, `--game=<zip>`, `--mcu=<zip>`,
 `--data=<folder>` (build into another folder, used by RecompLauncher), `--jobs=<n>`.

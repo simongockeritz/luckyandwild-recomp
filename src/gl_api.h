@@ -21,6 +21,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
+#define GL_TEXTURE_MAX_LEVEL 0x813D
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -74,7 +75,6 @@ typedef ptrdiff_t GLsizeiptr;
  X(void, glTexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *)) \
  X(void, glTexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
  X(void, glTexParameteri, (GLenum, GLenum, GLint)) \
- X(void, glGenerateMipmap, (GLenum)) \
  X(void, glActiveTexture, (GLenum)) \
  X(void, glBindSampler, (GLuint unit, GLuint sampler)) \
  X(void, glBindBuffer, (GLenum target, GLuint buffer)) \
@@ -127,7 +127,6 @@ LWGL_FUNCS(LWGL_DECL)
 #define glTexImage2D lw_glTexImage2D
 #define glTexSubImage2D lw_glTexSubImage2D
 #define glTexParameteri lw_glTexParameteri
-#define glGenerateMipmap lw_glGenerateMipmap
 #define glActiveTexture lw_glActiveTexture
 #define glBindSampler lw_glBindSampler
 #define glBindBuffer lw_glBindBuffer

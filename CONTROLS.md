@@ -86,3 +86,4 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - `nvram\luckywld.nv`: the arcade board's saved settings and high scores
 - `states\slot1.lws` ... `slot9.lws`: save states
 - `shaders\error.txt`: why a shader did not work
+- `%LOCALAPPDATA%\librashader`: shaders prepared by librashader, a few MB, so that they load faster next time. You can delete it.

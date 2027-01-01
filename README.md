@@ -143,7 +143,7 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 |---|---|---|
 | CRT Geom | Old TV look with visible lines, a bit darker | yes |
 | CRT Geom Deluxe | Like CRT Geom, with soft glow and light trails | yes |
-| CRT Royale | Most detailed old TV look, bright, the heaviest one | yes |
+| CRT Royale | Most detailed old TV look, bright, the heaviest one (for pictures of 768 lines or more) | yes |
 | CRT Guest | Like an old arcade screen, but crisp and bright | yes |
 | CRT Lottes | Old arcade screen, soft and glowing, a bit darker | yes |
 | CRT Light | Thin dark lines, easy on slow graphics cards | yes |
@@ -161,16 +161,18 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
   always get the Arcade picture.
 - **Screen curve:** flat or curved glass, for the shaders marked above. Not for light guns.
 - **Your own:** put the `.slangp` and its files into `shaders` or a folder in it. It looks as its file says; Screen
-  curve does not change it. It can build on one that is there. This `shaders\softer.slangp`, for example, is CRT Geom
-  on a flat screen and with weaker lines:
+  curve does not change it, so for light guns make it flat. It can build on one that is there. This `shaders\softer.slangp`, for example, is CRT Geom
+  on a flat screen and with weaker lines. Save it as plain text, UTF-8 without BOM, as Notepad does by itself:
 
   ```
   #reference "slang-shaders/crt/crt-geom.slangp"
   CURVATURE = "0"
   scanline_weight = "0.5"
   ```
-- **If a shader does not work:** the game says why and goes on without it. If `librashader.dll` needs something, it is
-  the [DirectX runtime of June 2010](https://www.microsoft.com/download/details.aspx?id=8109) or the
+- **If a shader does not work:** the game says why and goes on without it. If one ends the game or hangs the graphics
+  card while it loads, the next start is without it. If a file is missing, start `Build Lucky and Wild.bat` again. If
+  `librashader.dll` needs something, it is the
+  [DirectX runtime of June 2010](https://www.microsoft.com/download/details.aspx?id=8109) or the
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which not every PC has. For a mistake in a
   preset, the full message is in `shaders\error.txt`.
 
