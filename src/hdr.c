@@ -44,7 +44,7 @@ static bool fail(const char *fmt, ...)
     va_list ap; va_start(ap, fmt); vsnprintf(problem, sizeof problem, fmt, ap); va_end(ap);
     return false;
 }
-/* what: at most 44 characters, then it all fits into the line of the menu */
+/* what: at most 42 characters, then it all fits into the line of the menu, beside the arrow */
 static bool failed(const char *what, HRESULT hr) { return fail("HDR error %08lx: %s", (unsigned long)hr, what); }
 
 /* ---- Windows' libraries ---- */
@@ -221,7 +221,7 @@ static bool make_shared(int w, int h)
     if (FAILED(hr)) return failed("no memory for the picture", hr);
     glGenTextures(1, &gl_tex);
     share_tex = share_add(share, shared, gl_tex, GL_TEXTURE_2D, 2 /* WGL_ACCESS_WRITE_DISCARD_NV */);
-    if (!share_tex || !share_lock(share, 1, &share_tex)) return failed("OpenGL and Direct3D cannot share the picture", GetLastError());
+    if (!share_tex || !share_lock(share, 1, &share_tex)) return failed("OpenGL and Direct3D share no picture", GetLastError());
     locked = true;
     if (!gl_fbo) glGenFramebuffers(1, &gl_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, gl_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl_tex, 0);
@@ -335,7 +335,7 @@ bool hdr_update(void *window, bool want)
     static ULONGLONG look_again, try_again, since; static unsigned tries; static HMONITOR on; static bool closed, was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
     if (!want) { running = ended_last_time = false; closed = true; state = HDR_FINE; problem[0] = 0; return false; }
-    if (ended_last_time) { state = HDR_ERROR; return fail("HDR ended the game last time.  Set it to Off and on again to try"); }
+    if (ended_last_time) { state = HDR_ERROR; return fail("HDR ended the game last time.  Off and on again tries it"); }
     if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
