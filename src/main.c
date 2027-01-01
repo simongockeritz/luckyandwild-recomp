@@ -553,6 +553,7 @@ static bool gl_start(bool tell)
 
 /* OpenGL once more, when HDR is turned on in the menu or after a restart of the graphics driver (gone).  If it is not there yet, the main loop
    tries again */
+static Uint32 gl_wait;              /* not before that, or 0 */
 static void gl_again(bool gone)
 {
     static bool restarted; if (gone) restarted = true;
@@ -561,6 +562,8 @@ static void gl_again(bool gone)
         shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
     }
     gpu_tex = cpu_tex = 0; shader = 0; shader_began = 0;
+    if (gl_wait && !SDL_TICKS_PASSED(SDL_GetTicks(), gl_wait)) return;
+    gl_wait = 0;
     if (!gl_start(true)) return;                /* also if HDR is Off by now: the same restart may take this one away too */
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);
     if (restarted) { restarted = false; gl_back = SDL_GetTicks(); shader_due = gl_back + SHADER_BACK; }
@@ -585,21 +588,25 @@ static int hdr_peak(void)
 
 /* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute.  So
    the one to blame is turned off: a shader that had just begun, or HDR if it had just begun twice in a row (hdr_lost).  After the third restart
-   within ten minutes both are off, and the fourth one ends the game, as the driver itself does without HDR */
+   within ten minutes both are off, and the fourth one ends the game, as the driver itself does without HDR.
+   While only the bare picture is back, and for less than the two seconds that Windows gives a graphics card that hangs, it is still the same restart.
+   It may look so and be another one, so the game waits longer each time, and it ends as well when OpenGL is lost for the fourth time within a minute.
+   That leaves room for restarts that other programs cause */
 static void driver_restarted(void)
 {
-    static Uint32 first; static int count, again;
+    static Uint32 first, counted, last[3]; static int count, again, n;      /* last: the three times before this one */
     Uint32 now = SDL_GetTicks(); bool shader_new = shader_began && now - shader_began < 10000;
-    /* Only the bare picture is back, and for less than the two seconds that Windows gives a graphics card that hangs: it is still the same restart */
-    bool same = just_back(2000) && ++again < 20;
+    bool same = just_back(2000) && now - counted < 30000, too_often = n > 2 && now - last[n % 3] < 60000;
+    last[n++ % 3] = now;
     save_nvram();                                                           /* who knows whether the driver lets the game go on */
-    if (!same) {
-        again = 0;
+    if (same) gl_wait = (now + (again++ ? 16000 : 2000)) | 1;
+    else {
         if (!count || now - first > 600000) { first = now; count = 0; }
-        if (++count > 3) {
-            error_box("The graphics driver was restarted four times within ten minutes.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
-            quit = true; return;
-        }
+        counted = now; count++; again = 0;
+    }
+    if (count > 3 || too_often) {
+        error_box("The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
+        quit = true; return;
     }
     bool third = !same && count == 3, hdr_new = hdr_lost(third);
     if (strcmp(cfg.shader, "off") && (third || (shader_new && !hdr_new))) {
