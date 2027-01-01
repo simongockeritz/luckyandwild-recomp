@@ -181,7 +181,7 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 
 ## Credit & thank you
 
-LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them. This fork would not exist without it; To MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
+LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them, this fork would not exist without it; to MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
 for Musashi; Aaron Giles for ymfm; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
