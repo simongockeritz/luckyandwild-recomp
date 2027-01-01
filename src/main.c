@@ -541,12 +541,12 @@ static bool gl_start(bool tell)
     return true;
 }
 
-/* OpenGL once more, after a restart of the graphics driver (gone) or when HDR is turned on in the menu.  If it is not there yet, the
-   game waits and tries again */
-static void gl_again(bool gone)
+/* OpenGL once more, when HDR is turned on in the menu or after a restart of the graphics driver (gone: how many within a minute).  If it is
+   not there yet, the game waits and tries again */
+static void gl_again(int gone)
 {
     if (glctx) {
-        if (gone) hdr_lost(); else hdr_close();
+        if (gone) hdr_lost(gone > 2); else hdr_close();
         shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
     }
     gpu_tex = cpu_tex = 0;
@@ -572,15 +572,30 @@ static int hdr_peak(void)
     return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[0] ? peaks[0] : can;
 }
 
+/* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute.  So after
+   the third one it goes on without shader and HDR, which are most likely to blame, and the fourth one ends the game, as the driver itself does
+   without HDR */
+static void driver_restarted(void)
+{
+    static Uint32 first; static int count;
+    if (!count || SDL_GetTicks() - first > 60000) { first = SDL_GetTicks(); count = 0; }
+    if (++count > 3) {
+        error_box("The graphics driver was restarted four times within a minute.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
+        quit = true; return;
+    }
+    if (count == 3 && shader) { snprintf(cfg.shader, sizeof cfg.shader, "off"); save_settings(); osd("Shader is Off: the graphics driver was restarted three times"); osd_until += 5000; }
+    gl_again(count);
+}
+
 /* in every turn of the main loop: HDR begins and ends here */
 static void sync_hdr(void)
 {
     static Uint32 last;
     bool want = cfg.hdr != HDR_OFF, was = hdr_on;
-    if (use_gl && want && !gl_tells) gl_again(false);
+    if (use_gl && want && !gl_tells) gl_again(0);
     hdr_on = glctx || !use_gl ? hdr_update(use_gl ? window_handle() : NULL, want) : false;
     /* asked also after HDR was turned off again: this OpenGL stays, and the driver does not end the game then */
-    if (glctx && gl_tells && ((was && !hdr_on) || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost() | hdr_card_gone()) gl_again(true); }
+    if (glctx && gl_tells && ((was && !hdr_on) || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost() | hdr_card_gone()) driver_restarted(); }
 }
 
 static void window_size_for_scale(int s, int *w, int *h)
@@ -1195,11 +1210,12 @@ int main(int argc, char **argv)
         }
 
         sync_hdr();
+        if (quit) break;
         if (use_gl && !glctx) {                         /* the graphics driver is still restarting */
             static Uint32 gone; if (!gone) gone = SDL_GetTicks();
-            SDL_Delay(200); gl_again(false);
+            SDL_Delay(200); gl_again(0);
             if (glctx) gone = 0;
-            else if (SDL_GetTicks() - gone > 60000) { error_box("The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
+            else if (SDL_GetTicks() - gone > 120000) { error_box("The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
             continue;
         }
         if (wiz_active()) { wiz_update(0); if (!wiz_active()) save_settings(); }
@@ -1286,7 +1302,7 @@ int main(int argc, char **argv)
     save_nvram();
     save_settings();
     if (audio_dev) SDL_CloseAudioDevice(audio_dev);
-    hdr_close(); shd_close();
+    if (!lwgl_lost()) { hdr_close(); shd_close(); }
     SDL_Quit();
     return 0;
 }

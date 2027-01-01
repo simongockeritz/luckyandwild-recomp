@@ -442,11 +442,11 @@ bool hdr_show(const hdr_settings *s, bool vsync)
 
 void hdr_swapped(void) { if (cover && !running) stop(); }
 void hdr_close(void) { stop(); }
-void hdr_lost(void)
+void hdr_lost(bool often)
 {
-    /* Twice in a row soon after HDR has begun: then it is the reason.  Windows ends in a blue screen after more than five within a minute */
+    /* twice in a row soon after HDR has begun: then it is the reason */
     restarts = GetTickCount64() - since < 10000 ? restarts + 1 : 0; since = 0;
-    if (restarts > 1) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
+    if (restarts > 1 || often) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
     /* nothing of OpenGL's may be touched any more, not even to delete it: the driver may crash */
     locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop();
 }
@@ -584,5 +584,5 @@ bool hdr_show(const hdr_settings *s, bool vsync) { (void)s; (void)vsync; return 
 void hdr_swapped(void) {}
 void hdr_close(void) {}
 bool hdr_card_gone(void) { return false; }
-void hdr_lost(void) {}
+void hdr_lost(bool often) { (void)often; }
 #endif
