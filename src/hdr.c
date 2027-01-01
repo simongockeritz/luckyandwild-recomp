@@ -68,7 +68,7 @@ static bool open_libraries(void)
 
 /* ---- the mark ---- */
 /* An error in the graphics driver can end the game while HDR starts, and then it would do so at every start.  So this file is there until some
-   pictures have been shown, and it comes back if HDR makes the driver restart.  If it is there at the next start, HDR waits until it is set
+   pictures have been shown, and it comes back if the driver was restarted too often.  If it is there at the next start, HDR waits until it is set
    to Off and on again, and the file stays as long */
 static wchar_t mark[1100]; static bool marked; static bool proven; static const char *waits;       /* proven: in this OpenGL the pictures have been shown.  waits: why HDR waits, or NULL */
 
@@ -79,7 +79,7 @@ static void set_mark(bool on)
     if (!on) { DeleteFileW(mark); return; }
     HANDLE f = CreateFileW(mark, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    static const char why[] = "HDR is starting, or it has made the graphics driver restart.\r\nIf this file is there when the game starts, HDR waits until it is set to Off and on again.\r\n"; DWORD n;
+    static const char why[] = "HDR is starting, or the graphics driver was restarted too often.\r\nIf this file is there when the game starts, HDR waits until it is set to Off and on again.\r\n"; DWORD n;
     WriteFile(f, why, sizeof why - 1, &n, NULL); FlushFileBuffers(f); CloseHandle(f);      /* not only in Windows' memory */
 }
 
@@ -294,7 +294,7 @@ static bool start(HWND window, IDXGIAdapter1 *card)
     share_lock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXLockObjectsNV"); share_unlock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXUnlockObjectsNV");
     if (!share_open || !share_close || !share_add || !share_remove || !share_lock || !share_unlock) return fail("HDR does not work with this graphics driver");
 
-    if (!proven) set_mark(true);
+    if (!proven || !asleep) set_mark(true);         /* but not every time it looks whether the screen is on again */
     pictures = 0;
     if (FAILED(hr = create_device((IDXGIAdapter *)card, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context))) return failed("Direct3D does not start", hr);
     if (!(share = share_open(device))) return failed("OpenGL and Direct3D do not work together", GetLastError());
@@ -323,10 +323,10 @@ static bool start(HWND window, IDXGIAdapter1 *card)
 }
 
 static void look_init(void);
-static HWND game_window;
+static HWND game_window; static bool afresh;        /* look at everything anew, and forget the errors */
 void hdr_init(const char *base_dir, void *(*gp)(const char *name))
 {
-    getproc = gp; proven = false; look_init();
+    getproc = gp; proven = false; afresh = true; look_init();
     if (mark[0]) return;
     char path[1100]; snprintf(path, sizeof path, "%shdr_starts.txt", base_dir);
     if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, mark, 1100)) { mark[0] = 0; return; }
@@ -334,7 +334,7 @@ void hdr_init(const char *base_dir, void *(*gp)(const char *name))
     if (marked) waits = "HDR did not go well last time.  Off and on again tries it";
 }
 
-static ULONGLONG since;                         /* when HDR began the last time */
+static ULONGLONG since;                         /* when HDR began the last time, or tried to */
 static unsigned errors, naps, restarts;         /* in a row: until HDR has run for ten seconds */
 
 /* When to try again after something went wrong.  Every try stops the game for about a tenth of a second.  So after a minute of errors only something
@@ -348,14 +348,14 @@ static ULONGLONG next_try(ULONGLONG now)
 
 bool hdr_update(void *window, bool want)
 {
-    static ULONGLONG look_again, try_again; static HMONITOR on; static bool closed, was_front;
+    static ULONGLONG look_again, try_again; static HMONITOR on; static bool was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
     if (!want) {
         if (waits) { waits = NULL; set_mark(false); }
-        running = false; closed = true; state = HDR_FINE; problem[0] = 0; return false;
+        running = false; afresh = true; state = HDR_FINE; problem[0] = 0; return false;
     }
     if (waits) { state = HDR_ERROR; return fail("%s", waits); }
-    if (closed) { closed = false; look_again = try_again = 0; errors = 0; }
+    if (afresh) { afresh = false; look_again = try_again = 0; errors = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
         if (now - since > 10000) errors = naps = restarts = 0;
@@ -382,8 +382,8 @@ bool hdr_update(void *window, bool want)
     else if (now >= try_again && !IsIconic(window)) {
         stop();
         if (card_gone) return false;        /* and OpenGL with it */
-        IDXGIAdapter1 *card = opengl_card();
-        if (start(window, card)) { running = true; since = now; state = HDR_FINE; problem[0] = 0; }
+        IDXGIAdapter1 *card = opengl_card(); since = now;
+        if (start(window, card)) { running = true; state = HDR_FINE; problem[0] = 0; }
         else { stop(); asleep = false; try_again = next_try(now); }
         RELEASE(IDXGIAdapter1, card);
     }
@@ -454,7 +454,10 @@ bool hdr_lost(bool too_often)
     bool soon = since && GetTickCount64() - since < 10000;
     if (since) restarts = soon ? restarts + 1 : 0;
     since = 0; state = HDR_ERROR;
-    if (restarts > 1 || too_often) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
+    if (restarts > 1 || too_often) {
+        waits = restarts > 1 ? "HDR restarts the graphics driver.  Off and on again tries it" : "Too many restarts of the driver.  Off and on again tries HDR";
+        restarts = 0; set_mark(true);
+    }
     fail("%s", waits ? waits : "The graphics driver was restarted.  HDR comes back by itself");
     locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop(); card_gone = false;
     return soon;

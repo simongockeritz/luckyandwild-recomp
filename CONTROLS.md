@@ -92,4 +92,4 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - `states\slot1.lws` ... `slot9.lws`: save states
 - `shaders\error.txt`: why a shader did not work
 - `shaders\loading.txt`: only there while a shader loads. If it is still there at the next start, that shader stays off
-- `hdr_starts.txt`: only there while HDR starts, or after HDR made the graphics driver restart. If it is there at the next start, HDR waits until you set it to Off and on again
+- `hdr_starts.txt`: only there while HDR starts, or after the graphics driver had to restart again and again. If it is there at the next start, HDR waits until you set it to Off and on again

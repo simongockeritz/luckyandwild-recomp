@@ -408,7 +408,7 @@ static Uint32 shader_due;           /* when to load the one picked in the menu: 
 static Uint32 shader_began;         /* when it was loaded in this OpenGL, or 0 */
 
 /* After a restart of the graphics driver everything comes back one by one: first the bare picture, then the shader, and HDR last.  So if one of them
-   makes the driver restart once more, it is clear which one */
+   makes the driver restart once more as soon as it is back, it is clear which one */
 #define SHADER_BACK 2500            /* ms */
 #define HDR_BACK 6000
 static Uint32 gl_back;              /* when OpenGL came back, or 0 */
@@ -532,16 +532,17 @@ static void compute_game_rect(void)
 
 /* OpenGL with all that is in it.  While HDR is on, it has to outlive a restart of the graphics driver: then it must be made so that
    it can tell, or the driver ends the game.  Without HDR nothing is different from what it was before there was HDR */
-static bool gl_tells;
+static bool gl_tells, gl_cut;       /* gl_cut: that may have made the graphics driver restart.  It was there, but did not work, or it took too long */
 static bool gl_start(bool tell)
 {
-    static bool can_tell;
+    static bool can_tell; Uint32 began = SDL_GetTicks();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, tell ? SDL_GL_CONTEXT_RESET_LOSE_CONTEXT : SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
     glctx = SDL_GL_CreateContext(win); gl_tells = tell;
     if (glctx && tell) can_tell = true;
-    if (!glctx && tell && !can_tell) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION); glctx = SDL_GL_CreateContext(win); }
+    gl_cut = SDL_GetTicks() - began > 1500;         /* Windows gives a graphics card that hangs two seconds */
+    if (!glctx && tell && !can_tell && !(gl_cut && use_gl)) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION); glctx = SDL_GL_CreateContext(win); }
     if (!glctx || !lwgl_load(SDL_GL_GetProcAddress, tell) || !glp_init()) {
-        if (glctx) SDL_GL_DeleteContext(glctx);
+        if (glctx) { gl_cut = true; SDL_GL_DeleteContext(glctx); }
         glctx = NULL; return false;
     }
     SDL_GL_SetSwapInterval(cfg.vsync ? 1 : 0);
@@ -551,9 +552,29 @@ static bool gl_start(bool tell)
     return true;
 }
 
+/* The last times that OpenGL was lost: by a restart of the graphics driver (RESTART), or so soon after it was back that the same restart may have
+   taken it, or another one (AT_ONCE), or while it was made (NOT_MADE).  After the last two the game waits longer each time before it makes it again */
+enum { RESTART = 1, AT_ONCE = 2, NOT_MADE = 4 };
+static struct { Uint32 at; int how; } loss[32]; static unsigned losses;
+static int at_once;                 /* how often in a row */
+static Uint32 gl_wait;              /* until then, or 0 */
+static int lost(int how, Uint32 seconds)        /* how often within that time */
+{
+    Uint32 now = SDL_GetTicks(); int k = 0;
+    for (unsigned i = 0; i < losses && i < 32; i++) k += (loss[i].how & how) && now - loss[i].at < seconds * 1000;
+    return k;
+}
+static void gl_lost(int how)
+{
+    static int row;
+    loss[losses % 32].at = SDL_GetTicks(); loss[losses++ % 32].how = how;
+    if (how == RESTART) { row = at_once = 0; return; }
+    row++; at_once += how == AT_ONCE;
+    gl_wait = (SDL_GetTicks() + (row < 2 ? 2000 : row < 3 ? 20000 : 40000)) | 1;
+}
+
 /* OpenGL once more, when HDR is turned on in the menu or after a restart of the graphics driver (gone).  If it is not there yet, the main loop
    tries again */
-static Uint32 gl_wait;              /* not before that, or 0 */
 static void gl_again(bool gone)
 {
     static bool restarted; if (gone) restarted = true;
@@ -564,7 +585,7 @@ static void gl_again(bool gone)
     gpu_tex = cpu_tex = 0; shader = 0; shader_began = 0;
     if (gl_wait && !SDL_TICKS_PASSED(SDL_GetTicks(), gl_wait)) return;
     gl_wait = 0;
-    if (!gl_start(true)) return;                /* also if HDR is Off by now: the same restart may take this one away too */
+    if (!gl_start(true)) { if (gl_cut) gl_lost(NOT_MADE); return; }        /* so that it tells, also if HDR is Off by now: the same restart may take this one away too */
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);
     if (restarted) { restarted = false; gl_back = SDL_GetTicks(); shader_due = gl_back + SHADER_BACK; }
     else use_shader();
@@ -586,33 +607,25 @@ static int hdr_peak(void)
     return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[0] ? peaks[0] : can;
 }
 
-/* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute.  So
-   the one to blame is turned off: a shader that had just begun, or HDR if it had just begun twice in a row (hdr_lost).  After the third restart
-   within ten minutes both are off, and the fourth one ends the game, as the driver itself does without HDR.
-   While only the bare picture is back, and for less than the two seconds that Windows gives a graphics card that hangs, it is still the same restart.
-   It may look so and be another one, so the game waits longer each time, and it ends as well when OpenGL is lost for the fourth time within a minute.
-   That leaves room for restarts that other programs cause */
+/* While HDR is on, the game outlives a restart of the graphics driver.  But Windows ends in a blue screen after more than five within a minute, and
+   the game must never be the reason for that.  So the one to blame is turned off: a shader that had just begun, or HDR if it had just begun twice
+   in a row (hdr_lost).  After the third restart within ten minutes both are off, and the fourth one ends the game, as the driver itself does
+   without HDR.  It ends as well if not even the bare picture lasts, three times in a row, or if OpenGL is lost five times within a minute */
 static void driver_restarted(void)
 {
-    static Uint32 first, counted, last[3]; static int count, again, n;      /* last: the three times before this one */
-    Uint32 now = SDL_GetTicks(); bool shader_new = shader_began && now - shader_began < 10000;
-    bool same = just_back(2000) && now - counted < 30000, too_often = n > 2 && now - last[n % 3] < 60000;
-    last[n++ % 3] = now;
-    save_nvram();                                                           /* who knows whether the driver lets the game go on */
-    if (same) gl_wait = (now + (again++ ? 16000 : 2000)) | 1;
-    else {
-        if (!count || now - first > 600000) { first = now; count = 0; }
-        counted = now; count++; again = 0;
-    }
-    if (count > 3 || too_often) {
-        error_box("The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.");
-        quit = true; return;
-    }
-    bool third = !same && count == 3, hdr_new = hdr_lost(third);
-    if (strcmp(cfg.shader, "off") && (third || (shader_new && !hdr_new))) {
+    bool shader_new = shader_began && SDL_GetTicks() - shader_began < 10000;
+    gl_lost(just_back(2000) ? AT_ONCE : RESTART);       /* Windows gives a graphics card that hangs two seconds.  So before that it may be the same restart */
+    save_nvram();                                       /* who knows whether the driver lets the game go on */
+    bool end = lost(RESTART, 600) > 3 || at_once > 2 || lost(RESTART | AT_ONCE | NOT_MADE, 60) > 4;
+    bool both = end || lost(RESTART, 600) > 2, hdr_new = hdr_lost(both);
+    if (strcmp(cfg.shader, "off") && (both || (shader_new && !hdr_new))) {
         char why[120]; int i = shd_find(cfg.shader);
         snprintf(why, sizeof why, "%.40s made the graphics driver restart", i > 0 ? shd_name(i) : "it");
-        shader_off(third ? "the graphics driver was restarted three times" : why);
+        shader_off(both ? "the graphics driver was restarted too often" : why);
+    }
+    if (end) {
+        error_box("The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.\nPlease wait a minute before you start it again.");
+        quit = true; return;
     }
     for (int i = 0; i < 30 && lwgl_resetting(); i++) SDL_Delay(100);        /* until it is over */
     gl_again(true);
