@@ -90,7 +90,7 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, renderer, aspect, scanlines, frame rate, sound, guns, controllers, wheel...) |
+| F1 | Options menu (resolution, renderer, aspect, frame rate, sound, guns, controllers, wheel...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F2 | Service / test mode |
@@ -124,11 +124,7 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
   The road, the rotating/zooming backgrounds and the scaled cars are drawn at the higher resolution rather
   than stretched.
 - **Renderer:** GPU (OpenGL) or CPU. Both draw the same image.
-- **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, or stretch. Sharp or smooth scaling,
-  scanlines.
-- **CRT effect:** a shader that draws the picture like an arcade tube: glowing scanlines that widen on
-  bright lines, an aperture-grille phosphor mask (at 3x window size and up) and, if you like, a curved screen.
-  Use the flat version with light guns so the aim stays exact.
+- **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, or stretch. Sharp or smooth scaling.
 - **Display frame rate:** VSync, 60, 120, 144 or unlimited. The game itself always runs at the arcade's
   60.61 frames per second; **Game speed** chooses between matching your display (smoothest) and exact arcade speed.
 - Volume, mute and pause when the window is in the background.

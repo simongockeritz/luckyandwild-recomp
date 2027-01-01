@@ -33,7 +33,7 @@ The game's own crosshair is drawn exactly where the mouse points; the Windows cu
 ## Program keys
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, aspect, scanlines, volume, guns...) |
+| F1 | Options menu (resolution, aspect, volume, guns...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F3 | Reset the game |
@@ -71,7 +71,6 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Save state slot / Save state / Load state**: 9 slots, also on F5 / F6 / F7.
 
 ## Picture and speed options (F1)
-- **CRT effect**: Off, flat or curved arcade-tube look (needs OpenGL). Use flat with light guns.
 - **Renderer**: GPU (OpenGL, the default) or CPU. Both draw the same image; the GPU one takes the work off your processor.
 - **Final scaling**: Sharp (nearest, the default) or Smooth.
 - **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144 or Unlimited. This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
