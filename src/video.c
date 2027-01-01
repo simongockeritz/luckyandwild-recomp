@@ -617,15 +617,15 @@ static void render_rows_parallel(lw_machine *m, int Y0, int Y1)
  * frame, sorted into columns of 16 pixels. */
 #include "gpu_frame.h"
 static int gpu_mode;
-static lw_gpu_frame gpu_cur, gpu_done;
-static bool gpu_have_frame;
+static lw_gpu_frame gpu_buf[2], *gpu_cur = &gpu_buf[0];       /* the frame that is being made */
+static const lw_gpu_frame *gpu_done;                          /* the last whole one, in the other buffer.  NULL: there is none yet */
 
 void lw_video_set_gpu(int on) { gpu_mode = on; }
 int lw_video_gpu(void) { return gpu_mode; }
 
 static void gpu_capture_line(lw_machine *m, int yn)
 {
-    s32 *L = gpu_cur.line[yn];
+    s32 *L = gpu_cur->line[yn];
     memset(L, 0, sizeof(s32) * LW_GPU_LINE_INTS);
     int cminx = m->v.c116_regs[0] - 0x4a, cmaxx = m->v.c116_regs[1] - 0x4a - 1;
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
@@ -707,11 +707,12 @@ static s32 pair(int a, int b) { return (s32)(((u32)a & 0xffff) | (u32)b << 16); 
 
 static void gpu_vblank(lw_machine *m)
 {
+    lw_gpu_frame *f = gpu_cur;
     /* sprite list that was drawn during this frame */
-    gpu_cur.ntiles = ntiles;
+    f->ntiles = ntiles;
     for (int t = 0; t < ntiles; t++) {
         const spr_tile *st = &tiles[t];
-        s32 *T = gpu_cur.tiles[t];
+        s32 *T = f->tiles[t];
         /* what its clip window leaves of it: columns x0 to x1, lines y0 to y1 */
         int x0 = st->x > st->cx0 ? st->x : st->cx0, x1 = st->x + st->w - 1 < st->cx1 ? st->x + st->w - 1 : st->cx1;
         int y0 = st->y > st->cy0 ? st->y : st->cy0, y1 = st->y + st->h - 1 < st->cy1 ? st->y + st->h - 1 : st->cy1;
@@ -719,18 +720,17 @@ static void gpu_vblank(lw_machine *m)
         T[3] = (st->code & 0x3fff) | (st->pal >> 8) << 14 | st->pri << 18 | st->flipx << 22 | st->flipy << 23;
         T[4] = (s32)st->dx; T[5] = (s32)st->dy; T[6] = T[7] = 0;
     }
-    gpu_sprite_cells(&gpu_cur);
-    memcpy(gpu_cur.c123_vram[0], m->v.c123_vram, sizeof gpu_cur.c123_vram[0]);
-    if (W) lw_wide_tilemaps(m, gpu_cur.c123_vram[1]);
-    memcpy(gpu_cur.roz_vram, m->v.roz_vram, sizeof gpu_cur.roz_vram);
-    memcpy(gpu_cur.road, m->v.road, sizeof gpu_cur.road);
-    for (int i = 0; i < 0x2000; i++) gpu_cur.palette[i] = palette_rgb[i];
-    gpu_cur.palette[0x2000] = 0xff000000u;
-    gpu_done = gpu_cur;
-    gpu_have_frame = true;
+    gpu_sprite_cells(f);
+    memcpy(f->c123_vram[0], m->v.c123_vram, sizeof f->c123_vram[0]);
+    if (W) lw_wide_tilemaps(m, f->c123_vram[1]);
+    memcpy(f->roz_vram, m->v.roz_vram, sizeof f->roz_vram);
+    memcpy(f->road, m->v.road, sizeof f->road);
+    for (int i = 0; i < 0x2000; i++) f->palette[i] = palette_rgb[i];
+    f->palette[0x2000] = 0xff000000u;
+    gpu_done = f; gpu_cur = &gpu_buf[f == &gpu_buf[0]];       /* the next frame goes into the other one */
 }
 
-const lw_gpu_frame *lw_video_gpu_frame(void) { return gpu_have_frame ? &gpu_done : NULL; }
+const lw_gpu_frame *lw_video_gpu_frame(void) { return gpu_done; }
 
 /* ---------------- public ---------------- */
 void lw_video_init(void)
