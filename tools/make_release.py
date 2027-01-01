@@ -15,7 +15,7 @@ INCLUDE_TOP = ['README.md', 'LICENSE', 'NOTICE.md', 'CONTROLS.md', 'recomplaunch
                'Build Lucky and Wild.bat', 'LuckyWild.exe', '.gitignore']
 INCLUDE_DIRS = ['src', 'third_party', 'launcher', 'docs']
 INCLUDE_TOOLS = ['build.py', 'recomp68k.py', 'rcinfo.c', 'coverage_master.bin', 'coverage_slave.bin',
-                 'make_release.py', 'trace.c']
+                 'shaders.txt', 'make_release.py', 'trace.c']
 FORBIDDEN = ('.zip', '.nv', 'rc_master.c', 'rc_slave.c', 'Play Lucky and Wild.exe', 'build.ok')
 
 
