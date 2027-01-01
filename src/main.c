@@ -1004,7 +1004,7 @@ static void present(void)
             float shape = cfg.aspect == 3 ? 0.5625f : cfg.aspect == 0 ? 0.75f : (float)game_rect.h / game_rect.w;
             shaded = shd_draw(tex_id, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, fresh, game_rect.w, game_rect.h, shape > 1 ? 1 : shape, fbo != 0);
             fresh = false;
-            if (!shaded) { shader_failed = true; if (menu_open) shader = 0; else drop_failed_shader(); }
+            if (!shaded && !lwgl_lost()) { shader_failed = true; if (menu_open) shader = 0; else drop_failed_shader(); }
         }
         glp_begin(fbo, w, h);
         if (t) glp_fill(game_rect.x - t, game_rect.y - t, game_rect.w + 2 * t, game_rect.h + 2 * t, 0xffffffff);

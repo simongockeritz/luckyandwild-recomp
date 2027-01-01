@@ -393,7 +393,7 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     if (pictures > 60) newest[0] = 0;
     tidy();
     redraw = false;
-    if (bad) unload();
+    if (bad && !lwgl_lost()) unload();      /* or all of OpenGL is gone: shd_lost */
     return bad ? 0 : out.tex;
 }
 
