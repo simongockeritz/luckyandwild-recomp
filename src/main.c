@@ -408,6 +408,7 @@ static Uint32 shader_due;           /* when to load the one picked in the menu: 
 
 static void use_shader(void)
 {
+    if (use_gl && !glctx) { shader_due = 0; return; }       /* gl_again does it */
     int i = shd_find(cfg.shader);
     shader_due = 0; shader_failed = !shd_load(i, cfg.screen_curve);
     shader = shader_failed ? 0 : i;
@@ -552,6 +553,7 @@ static void gl_again(bool gone)
     if (!gl_start(cfg.hdr != HDR_OFF)) return;
     lw_video_set_gpu(cfg.renderer == 0 && gpu_ok);
     use_shader();
+    if (shader_failed && shd_hung() && !menu_open) drop_failed_shader();        /* with the menu open, close_menu does it */
 }
 
 static void *window_handle(void)
@@ -1193,7 +1195,13 @@ int main(int argc, char **argv)
         }
 
         sync_hdr();
-        if (use_gl && !glctx) { SDL_Delay(200); gl_again(false); continue; }      /* the graphics driver is still restarting */
+        if (use_gl && !glctx) {                         /* the graphics driver is still restarting */
+            static Uint32 gone; if (!gone) gone = SDL_GetTicks();
+            SDL_Delay(200); gl_again(false);
+            if (glctx) gone = 0;
+            else if (SDL_GetTicks() - gone > 60000) { error_box("The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
+            continue;
+        }
         if (wiz_active()) { wiz_update(0); if (!wiz_active()) save_settings(); }
         if (map_active()) { map_update(0); if (!map_active()) { save_settings(); osd("Controller buttons saved"); } }
         Uint64 now = SDL_GetPerformanceCounter();

@@ -31,6 +31,7 @@ const char *shd_problem(void);
 unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y, bool hdr);
 /* OpenGL is about to end, or has ended (gone), with everything in it.  The shader has to be loaded again */
 void shd_lost(bool gone);
+bool shd_hung(void);            /* shd_load has just refused a shader because it had made the graphics driver restart */
 void shd_close(void);
 
 #endif

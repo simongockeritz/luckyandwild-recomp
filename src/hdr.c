@@ -68,8 +68,8 @@ static bool open_libraries(void)
 
 /* ---- the mark ---- */
 /* An error in the graphics driver can end the game while HDR starts, and then it would do so at every start.  So this file is there until some
-   pictures have been shown.  If it is still there at the next start, HDR waits until it is chosen again (shader.c does the same with shaders) */
-static wchar_t mark[1100]; static bool marked, ended_last_time;
+   pictures have been shown.  If it is still there at the next start, HDR waits until it is chosen again, and so does the file */
+static wchar_t mark[1100]; static bool marked; static const char *waits;       /* why HDR waits, or NULL */
 
 static void set_mark(bool on)
 {
@@ -262,7 +262,6 @@ static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 
 static void stop(void)
 {
-    set_mark(false);
     free_shared();
     if (gl_fbo) { glDeleteFramebuffers(1, &gl_fbo); gl_fbo = 0; }
     if (share) { share_close(share); share = NULL; }
@@ -274,6 +273,7 @@ static void stop(void)
     RELEASE(ID3D11DeviceContext, context); RELEASE(ID3D11Device, device);
     if (cover) { DestroyWindow(cover); cover = NULL; }
     running = covering = broken = false;
+    if (!waits) set_mark(false);
 }
 
 static bool start(HWND window, IDXGIAdapter1 *card)
@@ -321,8 +321,8 @@ void hdr_init(const char *base_dir, void *(*gp)(const char *name))
     if (mark[0]) return;
     char path[1100]; snprintf(path, sizeof path, "%shdr_starts.txt", base_dir);
     if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, mark, 1100)) { mark[0] = 0; return; }
-    ended_last_time = GetFileAttributesW(mark) != INVALID_FILE_ATTRIBUTES;
-    if (ended_last_time) DeleteFileW(mark);
+    marked = GetFileAttributesW(mark) != INVALID_FILE_ATTRIBUTES;
+    if (marked) waits = "HDR ended the game last time.  Off and on again tries it";
 }
 
 /* When to try again after something went wrong, for the n-th time in a row.  Every try stops the game for about a tenth of a second.  So after a minute only
@@ -330,12 +330,17 @@ void hdr_init(const char *base_dir, void *(*gp)(const char *name))
    A screen that is off is different: nobody tells when it is on again, and nobody sees the tries */
 static ULONGLONG next_try(ULONGLONG now, unsigned n) { return n < 7 ? now + (500u << n) : asleep ? now + 30000 : ~0ull; }
 
+static ULONGLONG since;         /* when HDR began the last time */
+
 bool hdr_update(void *window, bool want)
 {
-    static ULONGLONG look_again, try_again, since; static unsigned tries; static HMONITOR on; static bool closed, was_front;
+    static ULONGLONG look_again, try_again; static unsigned tries; static HMONITOR on; static bool closed, was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
-    if (!want) { running = ended_last_time = false; closed = true; state = HDR_FINE; problem[0] = 0; return false; }
-    if (ended_last_time) { state = HDR_ERROR; return fail("HDR ended the game last time.  Off and on again tries it"); }
+    if (!want) {
+        if (waits) { waits = NULL; set_mark(false); }
+        running = false; closed = true; state = HDR_FINE; problem[0] = 0; return false;
+    }
+    if (waits) { state = HDR_ERROR; return fail("%s", waits); }
     if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
@@ -428,8 +433,14 @@ bool hdr_show(const hdr_settings *s, bool vsync)
 
 void hdr_swapped(void) { if (cover && !running) stop(); }
 void hdr_close(void) { stop(); }
-/* nothing of OpenGL's may be touched any more, not even to delete it: the driver may crash */
-void hdr_lost(void) { locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop(); }
+void hdr_lost(void)
+{
+    /* Twice in a row soon after HDR has begun: then it is the reason.  Windows ends in a blue screen after more than five within a minute */
+    static int soon; soon = GetTickCount64() - since < 10000 ? soon + 1 : 0;
+    if (soon > 1) { soon = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
+    /* nothing of OpenGL's may be touched any more, not even to delete it: the driver may crash */
+    locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop();
+}
 
 /* ---- the look ---- */
 static const char *vs_src =

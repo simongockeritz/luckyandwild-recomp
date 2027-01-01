@@ -132,6 +132,10 @@ static FILE *text_file(const char *name, const char *mode)
 #define LOADING "loading.txt"
 static char suspect[sizeof own[0].file];
 
+/* While HDR is on, the game outlives a restart of the graphics driver.  Then the shader that is new must not be loaded once more */
+static char newest[sizeof own[0].file]; static bool restarted, hung;
+bool shd_hung(void) { return hung; }
+
 static void note_loading(const char *id)        /* NULL: it is done */
 {
     FILE *f = text_file(LOADING, id ? "w" : NULL);
@@ -262,6 +266,8 @@ bool shd_load(int i, bool curved)
     problem[0] = 0;
     bool ended = suspect[0] && !strcmp(suspect, shd_id(i));
     suspect[0] = 0;                             /* only at the start: picked in the menu, it gets another chance */
+    hung = ended && restarted; restarted = false;
+    if (hung) { unload(); note_loading(NULL); return fail("%s made the graphics driver restart", shd_name(i)); }
     if (ended) { unload(); return fail("%s ended the game last time", shd_name(i)); }
     if (i <= 0 || i >= shd_count()) { unload(); return i == 0 || fail("there is no such preset in the shaders folder"); }
     char file[300]; const struct preset *p = built_in(i);
@@ -280,10 +286,10 @@ bool shd_load(int i, bool curved)
         libra_shader_preset_t preset = NULL;
         /* its cache in %LOCALAPPDATA% grows with every load, by up to 1 MB, and only CRT Royale would load faster with it, by 0.2 s */
         filter_chain_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .glsl_version = 330, .disable_cache = true };
-        note_loading(shd_id(i));
+        note_loading(shd_id(i)); snprintf(newest, sizeof newest, "%s", shd_id(i));
         bool bad = failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))
                 || failed(shd_name(i), p_gl_filter_chain_create(&preset, gl_for_librashader, &opt, &chain));
-        note_loading(NULL);
+        if (!lwgl_lost()) note_loading(NULL);
         tidy();
         if (bad) { chain = NULL; return false; }
         snprintf(loaded, sizeof loaded, "%s", file); snprintf(loaded_id, sizeof loaded_id, "%s", shd_id(i)); pictures = 0;
@@ -383,7 +389,8 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
         u8 px[4] = { 0 }; draw_into(out.tex); glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
         if (px[0] == 255 && !px[1] && px[2] == 255 && (px[3] == 127 || px[3] == 128)) bad = !fail("there is no shader in this preset");
     }
-    if (first) note_loading(NULL);
+    if (first && !lwgl_lost()) note_loading(NULL);
+    if (pictures > 60) newest[0] = 0;
     tidy();
     redraw = false;
     if (bad) unload();
@@ -392,7 +399,10 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
 
 void shd_lost(bool gone)
 {
-    if (gone) { chain = NULL; loaded[0] = 0; } else unload();
+    if (gone) {
+        chain = NULL; loaded[0] = 0; restarted = newest[0] != 0;
+        if (restarted) snprintf(suspect, sizeof suspect, "%s", newest);
+    } else unload();
     hd = out = (struct picture){ 0 }; hd_prog = hd_vao = fbo = 0;
 }
 
