@@ -1,6 +1,7 @@
 # Building by hand
 
-`Build Lucky and Wild.bat` (or `LuckyWild.exe` when the game isn't built yet) runs `tools\build.py`, which:
+`Build Lucky and Wild.bat` builds the game and starts it, `Play Lucky and Wild.exe` plays it. The build is done by
+`tools\build.py`, which:
 
 1. finds `luckywld.zip` and `namcoc68.zip` and checks every file inside them against MAME's checksums,
    copying them into `roms\`;

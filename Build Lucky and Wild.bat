@@ -2,7 +2,7 @@
 rem Double-click this file. It finds your ROMs, sets everything up, builds the game and starts it.
 rem   Build Lucky and Wild.bat           build the game (first time), then play it
 rem   Build Lucky and Wild.bat rebuild   build the game again from scratch
-rem After the first build, "Play Lucky and Wild.exe" (or LuckyWild.exe) starts the game directly.
+rem After the first build, "Play Lucky and Wild.exe" plays the game.
 setlocal
 title Lucky and Wild
 cd /d "%~dp0"

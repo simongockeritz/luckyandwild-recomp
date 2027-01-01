@@ -8,6 +8,9 @@ Play Lucky and Wild.exe
 build.ok
 *.7z.exe
 
+# The launcher for RecompLauncher: tools/make_release.py builds it
+LuckyWild.exe
+
 # Your own settings, saves and screenshots
 LuckyWild.ini
 controls.ini

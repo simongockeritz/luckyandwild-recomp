@@ -38,13 +38,11 @@ That's all. The C compiler ([w64devkit](https://github.com/skeeto/w64devkit), ab
 
 ## Quick start
 
-1. Download the Windows zip (**`Lucky-and-Wild-Reloaded-HD-v…-Windows-x64.zip`**) from
-   [Releases](https://github.com/simongockeritz/luckyandwild-recomp/releases/latest) and extract it
-   into a folder (or Code > Download ZIP, then unzip it).
+1. On [GitHub](https://github.com/simongockeritz/luckyandwild-recomp), click **Code > Download ZIP** and extract the
+   zip into a folder.
 2. Install [Python 3](https://www.python.org/downloads/).
-3. Put `luckywld.zip` and `namcoc68.zip` in the project folder, then double-click **`LuckyWild.exe`**
-   (or **`Build Lucky and Wild.bat`**; both do the same). Use **`LuckyWild.exe`** or
-   **`Play Lucky and Wild.exe`** to start the game after that.
+3. Put `luckywld.zip` and `namcoc68.zip` in the project folder, then double-click
+   **`Build Lucky and Wild.bat`**. It builds the game and starts it. After that, **`Play Lucky and Wild.exe`** plays it.
 
 What happens:
 
@@ -206,7 +204,7 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 | `src/` | The machine, CPUs, video, sound, input and frontend |
 | `tools/recomp68k.py` | The static recompiler |
 | `tools/build.py`, `Build Lucky and Wild.bat` | The build |
-| `launcher/` | `LuckyWild.exe`, the launcher (also used by RecompLauncher) |
+| `launcher/` | The launcher for RecompLauncher |
 | `third_party/` | Musashi, ymfm, miniz, the header of librashader, and their licences |
 | `docs/` | Building, RecompLauncher and screenshots |
 
