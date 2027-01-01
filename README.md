@@ -1,6 +1,6 @@
 # Lucky & Wild Recomp
 
-<a href="https://recomplauncher.com/game/lucky-and-wild-reloaded-hd"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/uckyandwild-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 A static recompilation of Namco's 1993 arcade game **Lucky & Wild** (Namco System 2) for Windows PC.
 The game's 68000 program is translated from your own ROM into C and compiled into a native Windows
@@ -39,7 +39,7 @@ downloaded automatically the first time you build. No Visual Studio needed.
 ## Quick start
 
 1. Download the Windows zip (**`Lucky-and-Wild-Reloaded-HD-v…-Windows-x64.zip`**) from
-   [Releases](https://github.com/LUCKYnWILD/Lucky-and-Wild-Reloaded-HD/releases/latest) and extract it
+   [Releases](https://github.com/simongockeritz/luckyandwild-recomp/releases/latest) and extract it
    into a folder (or Code > Download ZIP, then unzip it).
 2. Install [Python 3](https://www.python.org/downloads/).
 3. Put `luckywld.zip` and `namcoc68.zip` in the project folder, then double-click **`LuckyWild.exe`**
@@ -181,7 +181,7 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 
 ## Credit & thank you
 
-To MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
+LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them. This fork would not exist without it; To MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
 for Musashi; Aaron Giles for ymfm; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
