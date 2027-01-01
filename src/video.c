@@ -611,10 +611,10 @@ static void render_rows_parallel(lw_machine *m, int Y0, int Y1)
 }
 
 /* ---------------- GPU renderer support ----------------
- * In GPU mode the CPU gathers what the shader needs: per-line register state
- * (captured at the same moments the CPU renderer would draw), and at vblank a copy of
- * video RAM, the palette and the sprite tiles that were live during the frame, sorted
- * into columns of 16 pixels. */
+ * In GPU mode the CPU gathers what the shader needs: per-line register state and the
+ * order of the layers (at the same moments the CPU renderer would draw), and at vblank
+ * a copy of video RAM, the palette and the sprite tiles that were live during the
+ * frame, sorted into columns of 16 pixels. */
 #include "gpu_frame.h"
 static int gpu_mode;
 static lw_gpu_frame gpu_cur, gpu_done;
@@ -663,6 +663,16 @@ static void gpu_capture_line(lw_machine *m, int yn)
         Z[8] = (s32)p->startx; Z[9] = (s32)p->starty; Z[10] = (s32)p->incxx; Z[11] = (s32)p->incxy;
         Z[12] = (s32)p->incyx; Z[13] = (s32)p->incyy;
     }
+    /* the layers of this line from front to back, the other way round than items[] in render_line.  A byte each:
+       priority << 4 | layer (0-5 tilemaps, 6 road, 7 ROZ 1, 8 ROZ 0), and 0xff for no more */
+    u8 order[12]; int n = 0;
+    for (int pri = 15; pri >= 0; pri--) {
+        for (int w = 0; w < 2; w++) if (roz[w].enabled && roz[w].priority == pri) order[n++] = (u8)(pri << 4 | (8 - w));
+        if (road.enabled && road.pri == pri) order[n++] = (u8)(pri << 4 | 6);
+        if (!(pri & 1)) for (int i = 5; i >= 0; i--) if (L[4 + i * 4] == pri / 2) order[n++] = (u8)(pri << 4 | i);
+    }
+    memset(order + n, 0xff, sizeof order - n);
+    memcpy(&L[3], order, 4); memcpy(&L[34], order + 4, 8);      /* in numbers that were free */
 }
 
 /* Which sprite tiles are in which columns of a line, so that the shader looks at these only.  line_tiles has them for the
