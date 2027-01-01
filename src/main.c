@@ -749,6 +749,13 @@ static void menu_change(int i, int dir)
     save_settings();
 }
 
+/* The black behind menu and text, a little see-through.  In HDR less so: something at the peak must not shine through it more than white does in SDR */
+static u32 behind_text(u32 alpha)
+{
+    double white = cfg.hdr_paper < hdr_peak() ? (double)cfg.hdr_paper / hdr_peak() : 1;
+    return (hdr_on ? 255 - (u32)((255 - alpha) * pow(white, 1 / 2.2)) : alpha) << 24;
+}
+
 /* one line about the HDR option that is selected, or what is wrong with HDR */
 static bool about_hdr(char *out, size_t n)
 {
@@ -786,7 +793,7 @@ static void draw_menu(void)
     if (first < 0) first = 0;
     int mh = (rows + 5) * lh;
     int x0 = (w - mw) / 2, y0 = (h - mh) / 2;
-    fill_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xd7000000);
+    fill_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, behind_text(0xd7));
     outline_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xffffc828);
     draw_text(x0, y0, sc, 0xffc828, "LUCKY & WILD  -  OPTIONS");
     for (int r = 0; r < rows; r++) {
@@ -947,7 +954,7 @@ static void draw_overlays(int h)
         const char *ln[8]; char bufs[6][160]; int n = wiz_lines(ln, bufs);
         char live[200]; wiz_live(live, sizeof live);
         int w2 = game_rect.w - 40 * sc, x0 = game_rect.x + 20 * sc, y0 = game_rect.y + game_rect.h / 3;
-        fill_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, (n + 2) * 20 * sc + 20 * sc, 0xe0000000);
+        fill_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, (n + 2) * 20 * sc + 20 * sc, behind_text(0xe0));
         outline_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, (n + 2) * 20 * sc + 20 * sc, 0xffffc828);
         for (int i = 0; i < n; i++) draw_text(x0, y0 + i * 20 * sc, sc, i == 0 ? 0xffc828 : 0xffffff, ln[i]);
         if (live[0]) draw_text(x0, y0 + (n + 1) * 20 * sc, sc, 0x88aaff, live);
@@ -955,7 +962,7 @@ static void draw_overlays(int h)
     if (map_active()) {
         char l1[160], l2[160]; map_text(l1, sizeof l1, l2, sizeof l2);
         int x0 = game_rect.x + 20 * sc, y0 = game_rect.y + game_rect.h / 3, w2 = game_rect.w - 40 * sc;
-        fill_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, 60 * sc, 0xe0000000);
+        fill_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, 60 * sc, behind_text(0xe0));
         outline_rect(x0 - 10 * sc, y0 - 10 * sc, w2 + 20 * sc, 60 * sc, 0xffffc828);
         draw_text(x0, y0, sc, 0xffc828, l1);
         draw_text(x0, y0 + 22 * sc, sc, 0xffffff, l2);
