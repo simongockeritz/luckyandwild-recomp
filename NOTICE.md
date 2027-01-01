@@ -12,11 +12,11 @@ This project stands on other people's work. Please keep these notices with any c
 | Menu font (`src/font.h`) | Rasterised from DejaVu Sans Mono Bold | Bitstream Vera / DejaVu licence: `third_party/LICENSE-DejaVu-fonts.txt` |
 | 6809 sound CPU and M740 I/O CPU cores, renderer, recompiler, frontend | Written for this project | BSD-3-Clause (this project's licence) |
 
-SDL2 (libsdl.org, zlib licence) and the w64devkit compiler (github.com/skeeto/w64devkit, public domain
-and free licences) are not part of this repository. The build downloads them; the release zip includes
-SDL2's files (with `third_party/LICENSE-SDL2.txt`).
+SDL2 (libsdl.org, zlib licence: `third_party/LICENSE-SDL2.txt`) and the w64devkit compiler
+(github.com/skeeto/w64devkit, public domain and free licences) are not part of this project. The build
+downloads them if they are missing.
 
-librashader and the shaders for the F1 menu are not part of this repository or of the release zip either. The build
+librashader and the shaders for the F1 menu are not part of this repository either. The build
 downloads them, unchanged and at fixed versions (`tools/build.py`, `tools/shaders.txt`), to the player's PC. The game
 loads `librashader.dll` at run time, and that reads the shader files.
 

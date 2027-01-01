@@ -1,7 +1,5 @@
 # Lucky & Wild Recomp
 
-<a href="https://recomplauncher.com/game/uckyandwild-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-
 A static recompilation of Namco's 1993 arcade game **Lucky & Wild** (Namco System 2) for Windows PC.
 The game's 68000 program is translated from your own ROM into C and compiled into a native Windows
 program, with resolution scaling up to 4K, true widescreen, smooth motion at high frame rates, RetroArch Shaders, a GPU or CPU renderer, keyboard, mouse, Sinden lightgun,
@@ -56,20 +54,6 @@ What happens:
 `Build Lucky and Wild.bat rebuild` (in a command window in the project folder) builds everything again from
 scratch. If something goes wrong, the window stays open and says what to do. More in
 [docs/building.md](docs/building.md).
-
-## Play with RecompLauncher
-
-This project works with [RecompLauncher](https://recomplauncher.com): the release zip carries a
-`recomplauncher.json`, so the launcher can install the game, set it up from your own ROMs and keep it up to date.
-
-1. Install it from RecompLauncher and pick your `luckywld.zip` and `namcoc68.zip` when it asks. The files
-   are only read, never changed or moved.
-2. Wait while it builds the game on your PC (Python 3 is needed; the compiler downloads by itself). It
-   takes a few minutes the first time.
-3. Press Play.
-
-Your settings and saves are kept in the game's `recompdata\game` folder, and RecompLauncher backs them up.
-More in [docs/recomplauncher.md](docs/recomplauncher.md).
 
 ## Controls
 
@@ -169,8 +153,8 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
   scanline_weight = "0.5"
   ```
 - **If a shader does not work:** the game says why and goes on without it. If one ends the game or hangs the graphics
-  card while it loads, the next start is without it. If a file is missing, start `Build Lucky and Wild.bat` again (with
-  RecompLauncher: press Set Up Again). If `librashader.dll` needs something, it is the
+  card while it loads, the next start is without it. If a file is missing, start `Build Lucky and Wild.bat` again.
+  If `librashader.dll` needs something, it is the
   [DirectX runtime of June 2010](https://www.microsoft.com/download/details.aspx?id=8109) or the
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which not every PC has. If the message
   names `shaders\error.txt`, the details are in there.
@@ -204,9 +188,8 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 | `src/` | The machine, CPUs, video, sound, input and frontend |
 | `tools/recomp68k.py` | The static recompiler |
 | `tools/build.py`, `Build Lucky and Wild.bat` | The build |
-| `launcher/` | The launcher for RecompLauncher |
 | `third_party/` | Musashi, ymfm, miniz, the header of librashader, and their licences |
-| `docs/` | Building, RecompLauncher and screenshots |
+| `docs/` | Building and screenshots |
 
 ## Known limits
 

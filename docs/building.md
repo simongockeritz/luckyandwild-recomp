@@ -15,7 +15,7 @@
    is in `tools\build.py`. Without them only the option **Shader** in the F1 menu does not work.
 
 Options: `python tools\build.py --rebuild` (from scratch), `--no-run`, `--game=<zip>`, `--mcu=<zip>`,
-`--data=<folder>` (build into another folder, used by RecompLauncher), `--jobs=<n>`.
+`--data=<folder>` (build into another folder), `--jobs=<n>`.
 
 ## Troubleshooting
 
