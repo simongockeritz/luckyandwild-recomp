@@ -104,24 +104,26 @@ static IDXGIAdapter1 *opengl_card(void)
 }
 
 /* ---- the screen ---- */
-static enum { NOT_SEEN, HAS_HDR, HAS_IT_OFF, HAS_NONE } screen;
+static enum { NOT_SEEN, HAS_HDR, HAS_IT_OFF, HAS_NONE, OFF_OR_NONE } screen;
 static float screen_peak;
 int hdr_screen_peak(void) { return (int)(screen_peak + 0.5f); }
 
-/* does it have HDR at all?  Only Windows' display settings know, while it is off */
-static bool could_have_hdr(const wchar_t *device)
+/* Does it have HDR at all, while it is off?  Only Windows' display settings know */
+static int could_have_hdr(const wchar_t *device)
 {
     DISPLAYCONFIG_PATH_INFO path[64]; DISPLAYCONFIG_MODE_INFO mode[128]; UINT32 paths = 64, modes = 128;
-    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path, &modes, mode, NULL) != ERROR_SUCCESS) return false;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path, &modes, mode, NULL) != ERROR_SUCCESS) return OFF_OR_NONE;
     for (UINT32 i = 0; i < paths; i++) {
         DISPLAYCONFIG_SOURCE_DEVICE_NAME name = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof name, path[i].sourceInfo.adapterId, path[i].sourceInfo.id } };
         if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || wcscmp(name.viewGdiDeviceName, device)) continue;
-        /* the new one is there since Windows 11 24H2.  The old one also says yes for a screen that only has its colours managed */
+        /* the new one is there since Windows 11 24H2.  The old one says yes for every screen whose colours Windows manages */
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 now = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof now, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO old = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof old, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
-        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS ? now.highDynamicRangeSupported : DisplayConfigGetDeviceInfo(&old.header) == ERROR_SUCCESS && old.advancedColorSupported && !old.wideColorEnforced) return true;
+        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS) { if (now.highDynamicRangeSupported) return HAS_IT_OFF; }
+        else if (DisplayConfigGetDeviceInfo(&old.header) != ERROR_SUCCESS) return OFF_OR_NONE;
+        else if (old.advancedColorSupported) return old.wideColorEnforced ? OFF_OR_NONE : HAS_IT_OFF;
     }
-    return false;
+    return HAS_NONE;
 }
 
 /* Looks at the screen anew: a factory only knows what was there when it was made.  This takes a quarter of a millisecond */
@@ -135,7 +137,7 @@ static bool look_at_screen(HMONITOR monitor)
             DXGI_OUTPUT_DESC1 d; IDXGIOutput6 *o6 = NULL;
             if (SUCCEEDED(IDXGIOutput_QueryInterface(o, &IID_IDXGIOutput6, (void **)&o6)) && SUCCEEDED(IDXGIOutput6_GetDesc1(o6, &d)) && d.Monitor == monitor) {
                 found = true;
-                screen = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? HAS_HDR : could_have_hdr(d.DeviceName) ? HAS_IT_OFF : HAS_NONE;
+                screen = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? HAS_HDR : could_have_hdr(d.DeviceName);
                 screen_peak = screen == HAS_HDR ? d.MaxLuminance : 0;       /* without HDR it says what the normal picture has */
             }
             RELEASE(IDXGIOutput6, o6); IDXGIOutput_Release(o);
@@ -366,6 +368,7 @@ bool hdr_update(void *window, bool want)
     if (screen != HAS_HDR) {
         running = false;
         if (screen == HAS_IT_OFF) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows.  Windows + Alt + B turns it on"); }
+        if (screen == OFF_OR_NONE) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows (Windows + Alt + B), or there is none"); }
         if (screen == HAS_NONE) { state = HDR_NO_SCREEN; fail("This screen has no HDR"); }
     } else if (running) { state = HDR_FINE; if (now - since > 10000) errors = naps = restarts = 0; }
     else if (now >= try_again && !IsIconic(window)) {
