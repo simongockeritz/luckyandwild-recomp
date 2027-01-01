@@ -611,9 +611,10 @@ static void render_rows_parallel(lw_machine *m, int Y0, int Y1)
 }
 
 /* ---------------- GPU renderer support ----------------
- * In GPU mode the CPU only gathers what the shader needs: per-line register state
+ * In GPU mode the CPU gathers what the shader needs: per-line register state
  * (captured at the same moments the CPU renderer would draw), and at vblank a copy of
- * video RAM, the palette and the sprite tile list that was live during the frame. */
+ * video RAM, the palette and the sprite tiles that were live during the frame, sorted
+ * into columns of 16 pixels. */
 #include "gpu_frame.h"
 static int gpu_mode;
 static lw_gpu_frame gpu_cur, gpu_done;
@@ -664,11 +665,39 @@ static void gpu_capture_line(lw_machine *m, int yn)
     }
 }
 
+/* Which sprite tiles are in which columns of a line, so that the shader looks at these only.  line_tiles has them for the
+   whole line; the order stays */
+static void gpu_sprite_cells(lw_gpu_frame *f)
+{
+    static u8 first[MAX_TILES], last[MAX_TILES];      /* the columns a tile is in; first > last: none */
+    for (int t = 0; t < ntiles; t++) {
+        const spr_tile *st = &tiles[t];
+        int x0 = st->x > st->cx0 ? st->x : st->cx0, x1 = st->x + st->w - 1 < st->cx1 ? st->x + st->w - 1 : st->cx1;
+        if (x0 < -M) x0 = -M;
+        if (x1 > LW_VIS_W - 1 + M) x1 = LW_VIS_W - 1 + M;
+        first[t] = (u8)(x0 > x1 ? 1 : (x0 + LW_WIDE) >> 4); last[t] = (u8)(x0 > x1 ? 0 : (x1 + LW_WIDE) >> 4);
+    }
+    int all = 0, n = 0;
+    for (int y = 0; y < LW_VIS_H; y++) for (int k = 0; k < line_count[y]; k++) { int t = line_tiles[y][k]; all += last[t] - first[t] + 1; }
+    for (int y = 0; y < LW_VIS_H; y++) {
+        const u16 *list = line_tiles[y]; int count = line_count[y], at[LW_GPU_COLS] = { 0 };
+        if (all > LW_GPU_MAX_IDX) {       /* too many (the game needs at most three fifths): every column gets the list of the whole line, which only takes longer.  If even those do not fit, the lowest lines lose sprites */
+            if (count > LW_GPU_MAX_IDX - n) count = LW_GPU_MAX_IDX - n;
+            for (int c = 0; c < LW_GPU_COLS; c++) { f->cell[y][c][0] = n; f->cell[y][c][1] = count; }
+            for (int k = 0; k < count; k++) f->idx[n++] = list[k];
+            continue;
+        }
+        for (int k = 0; k < count; k++) for (int c = first[list[k]]; c <= last[list[k]]; c++) at[c]++;
+        for (int c = 0; c < LW_GPU_COLS; c++) { int len = at[c]; f->cell[y][c][0] = at[c] = n; f->cell[y][c][1] = len; n += len; }
+        for (int k = 0; k < count; k++) for (int c = first[list[k]]; c <= last[list[k]]; c++) f->idx[at[c]++] = list[k];
+    }
+    f->nidx = n;
+}
+
 static void gpu_vblank(lw_machine *m)
 {
     /* sprite list that was drawn during this frame */
     gpu_cur.ntiles = ntiles;
-    int nidx = 0;
     for (int t = 0; t < ntiles; t++) {
         const spr_tile *st = &tiles[t];
         s32 *T = gpu_cur.tiles[t];
@@ -677,13 +706,7 @@ static void gpu_vblank(lw_machine *m)
         T[8] = st->pri; T[9] = st->flipx; T[10] = st->flipy; T[11] = 0;
         T[12] = st->cx0; T[13] = st->cx1; T[14] = st->cy0; T[15] = st->cy1;
     }
-    for (int y = 0; y < LW_VIS_H; y++) {
-        gpu_cur.line_list[y][0] = nidx;
-        int n = line_count[y];
-        if (nidx + n > LW_GPU_MAX_IDX) n = LW_GPU_MAX_IDX - nidx;
-        for (int k = 0; k < n; k++) gpu_cur.idx[nidx++] = line_tiles[y][k];
-        gpu_cur.line_list[y][1] = n;
-    }
+    gpu_sprite_cells(&gpu_cur);
     memcpy(gpu_cur.c123_vram[0], m->v.c123_vram, sizeof gpu_cur.c123_vram[0]);
     if (W) lw_wide_tilemaps(m, gpu_cur.c123_vram[1]);
     memcpy(gpu_cur.roz_vram, m->v.roz_vram, sizeof gpu_cur.roz_vram);
