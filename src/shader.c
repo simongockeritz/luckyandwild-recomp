@@ -127,8 +127,8 @@ static FILE *text_file(const char *name, const char *mode)
 #endif
 }
 
-/* A faulty shader can end the game, or hang the graphics driver until the PC has to be switched off.  So its name is in this file from
-   the moment it is loaded until its first picture is there.  If the file is still there at the next start, that shader stays off */
+/* A faulty shader can end the game, or hang the graphics driver until the PC has to be switched off.  So its name is in this file while it
+   is loaded and while it draws its first picture.  If the file is still there at the next start, that shader stays off */
 #define LOADING "loading.txt"
 static char suspect[sizeof own[0].file];
 
@@ -210,6 +210,21 @@ static bool open_library(void)
 #endif
 }
 
+/* librashader reads the game's picture with filters for a picture with smaller copies of itself (mipmaps), and everything comes out black
+   if it neither has them nor says so.  Most presets must not get any: in a small window they would read one of them, with 112 lines.
+   The few that want them (mipmap_input0) have librashader make them, just before the first pass.  So shd_draw allows none, and this
+   allows them again at that moment */
+static void (LWGL_APIENTRY *real_generate)(GLenum);
+static void LWGL_APIENTRY generate(GLenum type) { glTexParameteri(type, GL_TEXTURE_MAX_LEVEL, 1000); real_generate(type); }
+
+static const void *LWGL_APIENTRY gl_for_librashader(const char *name)
+{
+    void *f = getproc(name);
+    if (!f || strcmp(name, "glGenerateMipmap")) return f;
+    real_generate = (void (LWGL_APIENTRY *)(GLenum))f;
+    return (const void *)generate;
+}
+
 /* After any call of librashader that draws or loads.  It puts back what it switches on and off, but leaves its sampler objects
    bound.  They would take the place of the filters of the game's own textures, and integer textures then read as nothing */
 static void tidy(void)
@@ -225,6 +240,7 @@ static void tidy(void)
 }
 
 static char loaded[300];            /* the file the chain was made from */
+static char loaded_id[sizeof own[0].file];
 static const struct preset *cur;    /* NULL: one of the player's own */
 static bool redraw;
 static size_t pictures;
@@ -233,7 +249,6 @@ static void unload(void)
 {
     if (chain) { libra_error_t e = p_gl_filter_chain_free(&chain); if (e) p_error_free(&e); tidy(); }
     chain = NULL; loaded[0] = 0;
-    note_loading(NULL);
 }
 
 static void set(const char *name, float value)
@@ -266,10 +281,11 @@ bool shd_load(int i, bool curved)
         filter_chain_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .glsl_version = 330 };
         note_loading(shd_id(i));
         bool bad = failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))
-                || failed(shd_name(i), p_gl_filter_chain_create(&preset, (libra_gl_loader_t)getproc, &opt, &chain));
+                || failed(shd_name(i), p_gl_filter_chain_create(&preset, gl_for_librashader, &opt, &chain));
+        note_loading(NULL);
         tidy();
-        if (bad) { chain = NULL; unload(); return false; }
-        snprintf(loaded, sizeof loaded, "%s", file); pictures = 0;
+        if (bad) { chain = NULL; return false; }
+        snprintf(loaded, sizeof loaded, "%s", file); snprintf(loaded_id, sizeof loaded_id, "%s", shd_id(i)); pictures = 0;
     }
     cur = p; redraw = true;
     for (int k = 0; p && k < 2; k++) if (p->curve[k].name) set(p->curve[k].name, curved ? p->curve[k].curved : p->curve[k].flat);
@@ -344,16 +360,14 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     if (cur && cur->aspect) set("aspect_y", aspect_y);
     aspect = aspect_y;
     if (h > LW_VIS_H) { tex = average(tex, w, h); w /= 2; h = LW_VIS_H; if (!tex) return 0; }
-    /* librashader reads it with filters for a picture with smaller copies of itself (mipmaps).  This one has none and has to say so, or
-       everything comes out black.  It must not have any: in a small window the shader would get one of them, with 112 lines */
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);      /* see generate() */
     /* some build on the picture before, and the first one is black then.  While the game stands still, as in the menu, no other
        would follow: so after a change they get the same picture a few times */
     int runs = !pictures || w != lw || h != lh || out_w != ow || out_h != oh ? 4 : 1;
     lw = w; lh = h;
     target(&out, &ow, &oh, out_w, out_h);
     bool first = !pictures;
-    if (first) { draw_into(out); glClearColor(1, 0, 1, 0.5f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); }      /* no shader leaves this */
+    if (first) { note_loading(loaded_id); draw_into(out); glClearColor(1, 0, 1, 0.5f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); }      /* no shader leaves this */
 
     libra_image_gl_t from = { tex, GL_RGBA8, (u32)w, (u32)h }, to = { out, GL_RGBA8, (u32)out_w, (u32)out_h };
     frame_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .frame_direction = 1, .total_subframes = 1, .current_subframe = 1,
@@ -365,8 +379,8 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
            Reading a pixel also waits until the graphics card has really done it */
         u8 px[4] = { 0 }; draw_into(out); glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
         if (px[0] == 255 && !px[1] && px[2] == 255 && (px[3] == 127 || px[3] == 128)) bad = !fail("there is no shader in this preset");
-        note_loading(NULL);
     }
+    if (first) note_loading(NULL);
     tidy();
     redraw = false;
     if (bad) unload();

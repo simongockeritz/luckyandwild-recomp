@@ -612,7 +612,7 @@ static void menu_change(int i, int dir)
     case M_SHADER: { int k = shd_count(), at = shd_find(cfg.shader); snprintf(cfg.shader, sizeof cfg.shader, "%s", shd_id(((at < 0 ? 0 : at) + k + dir) % k));
         shader_failed = false; shader_due = SDL_GetTicks() + 200; break; }
     case M_SHPIC: cfg.shader_picture = !cfg.shader_picture; break;
-    case M_CURVE: cfg.screen_curve = !cfg.screen_curve; use_shader(); break;
+    case M_CURVE: if (!shd_own(shd_find(cfg.shader))) { cfg.screen_curve = !cfg.screen_curve; use_shader(); } break;
     case M_VSYNC: cfg.fps_cap = (cfg.fps_cap + 6 + dir) % 6; cfg.vsync = want_vsync();
         if (use_gl) SDL_GL_SetSwapInterval(cfg.vsync); else SDL_RenderSetVSync(ren, cfg.vsync); break;
     case M_FPS: cfg.show_fps = !cfg.show_fps; break;
@@ -851,7 +851,7 @@ static void present(void)
     if (use_gl) {
         int s = effective_scale();
         if (lw_video_scale() != s) lw_video_set_scale(s);
-        unsigned tex_id; bool flip = false, fresh = false; static int gpu_scale;     /* fresh: another picture than last time */
+        unsigned tex_id; bool flip = false; static int gpu_scale; static bool fresh;      /* fresh: a picture that the shader has not had yet */
         if (lw_video_gpu()) {
             const lw_gpu_frame *gf = lw_video_gpu_frame();
             if (gf && (new_frame || !gpu_tex || gpu_scale != s)) { gpu_tex = lw_gpu_render(gf, s); gpu_scale = s; fresh = true; }
@@ -867,6 +867,7 @@ static void present(void)
         if (shader && tex_id && game_rect.w > 0 && game_rect.h >= LW_VIS_H) {      /* with fewer lines some shaders divide by zero */
             float shape = cfg.aspect == 3 ? 0.5625f : cfg.aspect == 0 ? 0.75f : (float)game_rect.h / game_rect.w;
             shaded = shd_draw(tex_id, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, fresh, game_rect.w, game_rect.h, shape > 1 ? 1 : shape);
+            fresh = false;
             if (!shaded) { shader_failed = true; if (menu_open) shader = 0; else drop_failed_shader(); }
         }
         glp_begin(w, h);

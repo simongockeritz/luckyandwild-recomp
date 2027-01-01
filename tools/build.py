@@ -262,6 +262,8 @@ def ensure_shaders(out_dir, rebuild):
     def there(path, sha):
         return os.path.isfile(path) and (same or sha256(path) == sha)
     try:
+        if not same and os.path.isfile(stamp):
+            os.remove(stamp)        # comes back at the end, so if a download fails, the next start checks everything again
         with open(os.path.join(ROOT, 'tools', 'shaders.txt')) as f:
             files = [line.split() for line in f if line.strip() and not line.startswith('#')]
         todo = [(SHADERS_URL + p, os.path.join(folder, *p.split('/')), sha) for sha, p in files]
