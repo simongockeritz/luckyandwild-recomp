@@ -681,8 +681,7 @@ static void gpu_sprite_cells(lw_gpu_frame *f)
 {
     static u8 first[MAX_TILES], last[MAX_TILES];      /* the columns a tile is in; first > last: none */
     for (int t = 0; t < ntiles; t++) {
-        const spr_tile *st = &tiles[t];
-        int x0 = st->x > st->cx0 ? st->x : st->cx0, x1 = st->x + st->w - 1 < st->cx1 ? st->x + st->w - 1 : st->cx1;
+        int x0 = (s16)f->tiles[t][0], x1 = f->tiles[t][0] >> 16;
         if (x0 < -M) x0 = -M;
         if (x1 > LW_VIS_W - 1 + M) x1 = LW_VIS_W - 1 + M;
         first[t] = (u8)(x0 > x1 ? 1 : (x0 + LW_WIDE) >> 4); last[t] = (u8)(x0 > x1 ? 0 : (x1 + LW_WIDE) >> 4);
@@ -704,6 +703,8 @@ static void gpu_sprite_cells(lw_gpu_frame *f)
     f->nidx = n;
 }
 
+static s32 pair(int a, int b) { return (s32)(((u32)a & 0xffff) | (u32)b << 16); }
+
 static void gpu_vblank(lw_machine *m)
 {
     /* sprite list that was drawn during this frame */
@@ -711,10 +712,12 @@ static void gpu_vblank(lw_machine *m)
     for (int t = 0; t < ntiles; t++) {
         const spr_tile *st = &tiles[t];
         s32 *T = gpu_cur.tiles[t];
-        T[0] = st->x; T[1] = st->y; T[2] = st->w; T[3] = st->h;
-        T[4] = (s32)st->dx; T[5] = (s32)st->dy; T[6] = st->code & 0x3fff; T[7] = st->pal;
-        T[8] = st->pri; T[9] = st->flipx; T[10] = st->flipy; T[11] = 0;
-        T[12] = st->cx0; T[13] = st->cx1; T[14] = st->cy0; T[15] = st->cy1;
+        /* what its clip window leaves of it: columns x0 to x1, lines y0 to y1 */
+        int x0 = st->x > st->cx0 ? st->x : st->cx0, x1 = st->x + st->w - 1 < st->cx1 ? st->x + st->w - 1 : st->cx1;
+        int y0 = st->y > st->cy0 ? st->y : st->cy0, y1 = st->y + st->h - 1 < st->cy1 ? st->y + st->h - 1 : st->cy1;
+        T[0] = pair(x0, x1); T[1] = pair(y0, y1); T[2] = pair(st->x, st->y);
+        T[3] = (st->code & 0x3fff) | (st->pal >> 8) << 14 | st->pri << 18 | st->flipx << 22 | st->flipy << 23;
+        T[4] = (s32)st->dx; T[5] = (s32)st->dy; T[6] = T[7] = 0;
     }
     gpu_sprite_cells(&gpu_cur);
     memcpy(gpu_cur.c123_vram[0], m->v.c123_vram, sizeof gpu_cur.c123_vram[0]);

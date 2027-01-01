@@ -10,7 +10,7 @@
 /* Everything the GPU renderer needs for one frame. */
 typedef struct {
     s32 line[LW_VIS_H][LW_GPU_LINE_INTS];
-    s32 tiles[LW_GPU_MAX_TILES][16];
+    s32 tiles[LW_GPU_MAX_TILES][8];         /* see gpu_vblank */
     int ntiles, nidx;
     s32 cell[LW_VIS_H][LW_GPU_COLS][2];     /* the sprite tiles in a column of a line, in draw order: offset, count into idx */
     u16 idx[LW_GPU_MAX_IDX];

@@ -94,7 +94,7 @@ static const char *fs_src =
 "  return true;\n"
 "}\n"
 "\n"
-"ivec4 tile(int t, int f) { int i = t * 4 + f; return texelFetch(tTiles, ivec2(i & 4095, i >> 12), 0); }\n"
+"ivec4 tile(int t, int f) { int i = t * 2 + f; return texelFetch(tTiles, ivec2(i & 4095, i >> 12), 0); }\n"
 "\n"
 "void main() {\n"
 "  int Xt = int(gl_FragCoord.x), Yo = int(gl_FragCoord.y);\n"
@@ -109,20 +109,16 @@ static const char *fs_src =
 "    for (int k = ll.y - 1; k >= 0; k--) {\n"
 "      int ix = ll.x + k;\n"
 "      int t = int(texelFetch(tIdx, ivec2(ix & 4095, ix >> 12), 0).r);\n"
-"      ivec4 a = tile(t, 0), b = tile(t, 1), c = tile(t, 2), d = tile(t, 3);\n"
-"      int oy = Yo - a.y * S;\n"
-"      if (oy < 0 || oy >= a.w * S) continue;\n"
-"      if (yn < d.z || yn > d.w) continue;\n"
-"      int X0 = max(max(a.x * S, d.x * S), clx0), X1 = min(min((a.x + a.z) * S - 1, (d.y + 1) * S - 1), clx1);\n"
-"      if (Xo < X0 || Xo > X1) continue;\n"
-"      int srow = ((oy / S) * b.y + ((oy % S) * b.y) / S) >> 16;\n"
-"      if (c.z != 0) srow = 15 - srow;\n"
+"      ivec4 a = tile(t, 0);\n"      /* see gpu_vblank in video.c: two 16-bit numbers in each of a.x, a.y and a.z */
+"      if (xn < (a.x << 16) >> 16 || xn > a.x >> 16 || yn < (a.y << 16) >> 16 || yn > a.y >> 16) continue;\n"
+"      ivec2 d = tile(t, 1).xy;\n"
+"      int srow = ((yn - (a.z >> 16)) * d.y + fy * d.y / S) >> 16;\n"
+"      if ((a.w & 0x800000) != 0) srow = 15 - srow;\n"
 "      if (srow < 0 || srow > 15) continue;\n"
-"      int ox = Xo - a.x * S;\n"
-"      int scol = (((ox / S) * b.x + ((ox % S) * b.x) / S) >> 16) & 15;\n"
-"      if (c.y != 0) scol = 15 - scol;\n"
-"      int v = int(f8(tSpr, b.z * 256 + srow * 16 + scol));\n"
-"      if (v != 255) { spr = (c.x << 12) | ((b.w + v) & 0xfff); break; }\n"
+"      int scol = (((xn - ((a.z << 16) >> 16)) * d.x + fx * d.x / S) >> 16) & 15;\n"
+"      if ((a.w & 0x400000) != 0) scol = 15 - scol;\n"
+"      int v = int(f8(tSpr, (a.w & 0x3fff) * 256 + srow * 16 + scol));\n"
+"      if (v != 255) { spr = ((a.w >> 6) & 0xff00) | v; break; }\n"      /* priority, palette, colour */
 "    }\n"
 "    /* the background from front to back, down to the first pixel that is not see-through or to the sprite, which hides what\n"
 "       is behind it.  Only a shadow needs to know what it falls on.  The order of the layers: see gpu_capture_line */\n"
@@ -202,7 +198,7 @@ int lw_gpu_init(const lw_roms *r)
     t_road = mk_tex(GL_R16UI, 4096, 16, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     t_pal = mk_tex(GL_RGBA8, 4096, 3, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
     t_line = mk_tex(GL_RGBA32I, LW_GPU_LINE_INTS / 4, LW_VIS_H, GL_RGBA_INTEGER, GL_INT, NULL);
-    t_tiles = mk_tex(GL_RGBA32I, 4096, LW_GPU_MAX_TILES * 4 / 4096, GL_RGBA_INTEGER, GL_INT, NULL);
+    t_tiles = mk_tex(GL_RGBA32I, 4096, LW_GPU_MAX_TILES * 2 / 4096, GL_RGBA_INTEGER, GL_INT, NULL);
     t_cell = mk_tex(GL_RG32I, LW_GPU_COLS, LW_VIS_H, GL_RG_INTEGER, GL_INT, NULL);
     t_idx = mk_tex(GL_R16UI, 4096, LW_GPU_MAX_IDX / 4096, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     glGenFramebuffers(1, &fbo);
@@ -243,7 +239,7 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale)
     memcpy(pal, f->palette, sizeof f->palette);
     upload(t_pal, 4096, 3, GL_BGRA, GL_UNSIGNED_BYTE, pal);
     upload(t_line, LW_GPU_LINE_INTS / 4, LW_VIS_H, GL_RGBA_INTEGER, GL_INT, f->line);
-    int trows = (f->ntiles * 4 + 4095) / 4096;
+    int trows = (f->ntiles * 2 + 4095) / 4096;
     if (trows > 0) upload(t_tiles, 4096, trows, GL_RGBA_INTEGER, GL_INT, f->tiles);
     upload(t_cell, LW_GPU_COLS, LW_VIS_H, GL_RG_INTEGER, GL_INT, f->cell);
     int irows = (f->nidx + 4095) / 4096;
