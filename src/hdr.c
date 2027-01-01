@@ -466,19 +466,21 @@ static const char *vs_src =
 "  gl_Position = vec4(p.x / uView.x * 2.0 - 1.0, 1.0 - p.y / uView.y * 2.0, 0.0, 1.0);\n"
 "}\n";
 
-/* How bright the game's own picture is on average.  At every hit the game makes the whole screen white for one picture, and that must
-   not become brighter than white: these have at least 0.91.  Others have at most 0.5, and 0.66 when the windscreen breaks.  Only the
-   arcade's own columns count: at 16:9 the sides can be black.  First every line by itself, then all */
+/* How much of the game's own picture is pure white (Y above 0.95).  The game makes the whole screen white for one picture at every hit
+   ("DAMAGE!"), and the windscreen for four when it breaks, at the start of a stage.  These flashes must not become brighter than white.
+   Their share of pure white is at least 0.85 and 0.59, that of all other pictures at most 0.38, measured in all six stages.  The average
+   brightness would not tell them apart: an explosion that fills the windscreen has 0.60 to 0.66, as much as the breaking windscreen, and it
+   must stay bright.  Only the arcade's own columns count: at 16:9 the sides can be black.  First every line by itself, then all */
 static const char *lines_src =
 "#version 330 core\n"
 "uniform sampler2D tex; uniform int first, cols, scale;\n"
 "out vec4 frag;\n"
 "void main() {\n"
 "  float sum = 0.0; int y = int(gl_FragCoord.x) * scale + scale / 2;\n"
-"  for (int x = 0; x < cols; x++) sum += dot(pow(texelFetch(tex, ivec2((first + x) * scale + scale / 2, y), 0).rgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));\n"
+"  for (int x = 0; x < cols; x++) sum += float(dot(pow(texelFetch(tex, ivec2((first + x) * scale + scale / 2, y), 0).rgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722)) > 0.95);\n"
 "  frag = vec4(sum / float(cols));\n"
 "}\n";
-static const char *mean_src =
+static const char *all_src =
 "#version 330 core\n"
 "uniform sampler2D tex; uniform int cols;\n"
 "out vec4 frag;\n"
@@ -488,7 +490,7 @@ static const char *mean_src =
 static const char *look_src =
 "#version 330 core\n"
 "in vec2 vUV; out vec4 frag;\n"
-"uniform sampler2D tex, mean; uniform vec4 uNits; uniform int strong, p3;\n"       /* uNits: P, W, gamma */
+"uniform sampler2D tex, white; uniform vec4 uNits; uniform int strong, p3;\n"       /* uNits: P, W, gamma */
 "void main() {\n"
 "  float P = uNits.x, W = uNits.y, f; vec3 c = texture(tex, vUV).rgb;\n"
 "  c = pow(mix(vec3(0.0), min(c, 1.0), greaterThan(c, vec3(0.0))), vec3(uNits.z));\n"       /* a shader may leave its range, and then there is also what is not a number */
@@ -501,7 +503,7 @@ static const char *look_src =
 "    float s = clamp((Y - 0.35) / 0.65, 0.0, 1.0);\n"
 "    f = 1.0 + ((W + 0.35 * (P - W)) / W - 1.0) * s * s;\n"
 "  }\n"
-"  f = mix(f, 1.0, clamp((texelFetch(mean, ivec2(0), 0).r - 0.70) / 0.20, 0.0, 1.0));\n"
+"  f = mix(f, 1.0, clamp((texelFetch(white, ivec2(0), 0).r - 0.45) / 0.10, 0.0, 1.0));\n"
 "  vec3 n = c * f * W; float top = max(n.r, max(n.g, n.b));\n"
 "  if (top > P) n *= P / top;\n"
 "  if (p3 != 0) n = mat3(1.2249402, -0.0420570, -0.0196376, -0.2249402, 1.0420570, -0.0786360, 0.0, 0.0, 1.0982736) * n;\n"
@@ -510,7 +512,7 @@ static const char *look_src =
 "}\n";
 
 #define GL_R32F 0x822E
-static GLuint p_lines, p_mean, p_look, vao, mean_fbo, lines_tex, mean_tex;
+static GLuint p_lines, p_all, p_look, vao, white_fbo, lines_tex, white_tex;
 static void look_init(void) { p_look = 0; }         /* OpenGL is new: make them again */
 
 static GLuint program(const char *fs)
@@ -544,28 +546,28 @@ static void draw(GLuint p, GLuint fbo, int fw, int fh, int x, int y, int w, int 
 }
 
 /* of cols columns in a texture, from first on.  One number for each of its lines, or for all */
-static void average(GLuint p, GLuint from, GLuint to, int first, int cols, int scale, int n)
+static void share_of_white(GLuint p, GLuint from, GLuint to, int first, int cols, int scale, int n)
 {
     glUseProgram(p); glBindTexture(GL_TEXTURE_2D, from);
     glUniform1i(glGetUniformLocation(p, "tex"), 0); glUniform1i(glGetUniformLocation(p, "first"), first); glUniform1i(glGetUniformLocation(p, "cols"), cols); glUniform1i(glGetUniformLocation(p, "scale"), scale);
-    glBindFramebuffer(GL_FRAMEBUFFER, mean_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
-    draw(p, mean_fbo, n, 1, 0, 0, n, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, white_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+    draw(p, white_fbo, n, 1, 0, 0, n, 1);
 }
 
 void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int first, int scale, int x, int y, int w, int h, bool smooth)
 {
     glActiveTexture(GL_TEXTURE0); glDisable(GL_BLEND);
     if (!p_look) {
-        p_lines = program(lines_src); p_mean = program(mean_src); p_look = program(look_src);
-        glGenVertexArrays(1, &vao); glGenFramebuffers(1, &mean_fbo); lines_tex = small_texture(LW_VIS_H); mean_tex = small_texture(1);
+        p_lines = program(lines_src); p_all = program(all_src); p_look = program(look_src);
+        glGenVertexArrays(1, &vao); glGenFramebuffers(1, &white_fbo); lines_tex = small_texture(LW_VIS_H); white_tex = small_texture(1);
     }
     glBindVertexArray(vao);
     filter(own, GL_NEAREST);
-    average(p_lines, own, lines_tex, first, LW_VIS_W, scale, LW_VIS_H);
-    average(p_mean, lines_tex, mean_tex, 0, LW_VIS_H, 1, 1);
-    glActiveTexture(GL_TEXTURE0 + 1); glBindTexture(GL_TEXTURE_2D, mean_tex); glActiveTexture(GL_TEXTURE0);
+    share_of_white(p_lines, own, lines_tex, first, LW_VIS_W, scale, LW_VIS_H);
+    share_of_white(p_all, lines_tex, white_tex, 0, LW_VIS_H, 1, 1);
+    glActiveTexture(GL_TEXTURE0 + 1); glBindTexture(GL_TEXTURE_2D, white_tex); glActiveTexture(GL_TEXTURE0);
     filter(tex, smooth ? GL_LINEAR : GL_NEAREST);
-    glUseProgram(p_look); glUniform1i(glGetUniformLocation(p_look, "tex"), 0); glUniform1i(glGetUniformLocation(p_look, "mean"), 1);
+    glUseProgram(p_look); glUniform1i(glGetUniformLocation(p_look, "tex"), 0); glUniform1i(glGetUniformLocation(p_look, "white"), 1);
     glUniform4f(glGetUniformLocation(p_look, "uNits"), (float)s->peak, (float)s->paper, (float)s->gamma, 0);
     glUniform1i(glGetUniformLocation(p_look, "strong"), s->look == HDR_STRONG); glUniform1i(glGetUniformLocation(p_look, "p3"), s->wide);
     draw(p_look, gl_fbo, width, height, x, y, w, h);

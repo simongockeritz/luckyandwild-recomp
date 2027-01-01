@@ -183,7 +183,7 @@ To turn it on:
 | HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
 
 The other four are only there while HDR is not Off. Menu, texts and the Sinden border are never brighter than paper white, and
-neither is the white flash at every hit.
+neither are the white flashes at every hit and when the windscreen breaks.
 
 - **If HDR cannot work**, you see the normal picture, and the menu says why: it is off in Windows, the screen has no HDR, or there is
   an error. Your choice stays, and HDR starts by itself as soon as it can. Only if HDR ended the game while it started, the next
