@@ -402,7 +402,7 @@ def main():
     out_dir = os.path.abspath(args.data) if args.data else ROOT
     os.makedirs(out_dir, exist_ok=True)
     try:
-        say(f'Lucky & Wild Reloaded HD {VERSION}')
+        say(f'Lucky & Wild {VERSION}')
         say()
         progress(0.02, 'Checking your ROM files')
         rom = get_roms(args, os.path.join(out_dir, 'roms'))

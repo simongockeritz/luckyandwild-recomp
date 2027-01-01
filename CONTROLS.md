@@ -1,4 +1,4 @@
-# Lucky & Wild Reloaded HD: controls
+# Lucky & Wild: controls
 
 See the README for how to build and start the game.
 

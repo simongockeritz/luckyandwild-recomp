@@ -1,4 +1,4 @@
-/* Lucky & Wild Reloaded HD - SDL2 frontend */
+/* Lucky & Wild - SDL2 frontend */
 #include "lw.h"
 #include "input.h"
 #include "font.h"
@@ -126,7 +126,7 @@ static void save_settings(void)
     char p[1100]; path_in_base(p, sizeof p, "LuckyWild.ini");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "; Lucky & Wild Reloaded HD settings (most can be changed in game with F1)\n");
+    fprintf(f, "; Lucky & Wild settings (most can be changed in game with F1)\n");
     fprintf(f, "[video]\n");
     fprintf(f, "; internal_scale: 0 = auto (matches your screen), 1-10 = 288x224 times that\n");
     fprintf(f, "internal_scale=%d\nfullscreen=%d\nwindow_scale=%d\n", cfg.internal_scale, cfg.fullscreen, cfg.window_scale);
@@ -669,7 +669,7 @@ static void draw_menu(void)
     int x0 = (w - mw) / 2, y0 = (h - mh) / 2;
     fill_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xd7000000);
     outline_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xffffc828);
-    draw_text(x0, y0, sc, 0xffc828, "LUCKY & WILD RELOADED HD  -  OPTIONS");
+    draw_text(x0, y0, sc, 0xffc828, "LUCKY & WILD  -  OPTIONS");
     for (int r = 0; r < rows; r++) {
         int i = first + r;
         char lab[160]; menu_label(i, lab, sizeof lab);
@@ -956,7 +956,7 @@ int main(int argc, char **argv)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    win = SDL_CreateWindow("Lucky & Wild Reloaded HD", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags | SDL_WINDOW_OPENGL);
+    win = SDL_CreateWindow("Lucky & Wild", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags | SDL_WINDOW_OPENGL);
     if (win) glctx = SDL_GL_CreateContext(win);
     if (win && glctx && lwgl_load(SDL_GL_GetProcAddress) && glp_init()) {
         use_gl = true;
@@ -967,7 +967,7 @@ int main(int argc, char **argv)
         if (glctx) SDL_GL_DeleteContext(glctx);
         if (win) SDL_DestroyWindow(win);
         glctx = NULL;
-        win = SDL_CreateWindow("Lucky & Wild Reloaded HD", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
+        win = SDL_CreateWindow("Lucky & Wild", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
         if (!win) { error_box(SDL_GetError()); return 1; }
         ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | (cfg.vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
         if (!ren) ren = SDL_CreateRenderer(win, -1, 0);
