@@ -1,7 +1,9 @@
 /* GPU renderer: the whole Lucky & Wild screen is composed in one fragment shader.
- * It follows exactly the same rules as the CPU renderer in video.c (layer order,
- * priorities, ROZ/road/sprite resampling), reading ROMs and video RAM from integer
- * textures.  Output goes to a texture of the internal resolution. */
+ * It follows the same rules as the CPU renderer in video.c (layer order, priorities,
+ * ROZ/road/sprite resampling), but the pictures are not quite the same: at 3x, 5x, 6x,
+ * 7x, 9x and 10x the two round the resampling differently, and the shader gets video
+ * RAM and palette only once, as they are at the end of the picture.  It reads ROMs and
+ * video RAM from integer textures.  Output goes to a texture of the internal resolution. */
 #include "lw.h"
 #include "gpu_frame.h"
 #include "gl_api.h"

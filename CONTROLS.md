@@ -75,7 +75,7 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Shader**: Off (the default) or a RetroArch shader, for example the look of an old arcade screen. The line at the bottom of the menu says what it does. Any `.slangp` you put in the `shaders` folder is in the list too. Needs OpenGL. The README has more.
 - **Shader picture**: Arcade (the game's own picture) or HD (five times as many columns, for finer outlines).
 - **Screen curve**: flat or curved glass, for the CRT shaders. Not for light guns.
-- **Renderer**: GPU (OpenGL, the default) or CPU. Both draw the same image; the GPU one takes the work off your processor.
+- **Renderer**: GPU (OpenGL, the default) or CPU. Their pictures are almost the same; the README says where they differ. The GPU one takes the work off your processor.
 - **Final scaling**: Sharp (nearest, the default) or Smooth.
 - **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144, Unlimited, or Game rate (one picture per game frame, for G-Sync and FreeSync displays). This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
 - **Game speed**: "Match display" runs one game frame per screen refresh for the smoothest motion (on a 60 Hz screen that is 1% slower than the arcade's 60.61 Hz). "Exact arcade" keeps the original speed.
