@@ -1009,7 +1009,7 @@ static void present(void)
         glp_begin(fbo, w, h);
         if (t) glp_fill(game_rect.x - t, game_rect.y - t, game_rect.w + 2 * t, game_rect.h + 2 * t, 0xffffffff);
         if (fbo && tex_id) {
-            hdr_game(&look, shaded ? shaded : tex_id, tex_id, LW_VIS_W + 2 * lw_video_margin(), s, game_rect.x, game_rect.y, game_rect.w, game_rect.h, !shaded && cfg.smooth);
+            hdr_game(&look, shaded ? shaded : tex_id, tex_id, lw_video_margin(), s, game_rect.x, game_rect.y, game_rect.w, game_rect.h, !shaded && cfg.smooth);
             glp_resume();
         } else if (shaded) glp_game(shaded, game_rect.x, game_rect.y, game_rect.w, game_rect.h, flip, false);      /* already as large as on the screen */
         else if (tex_id) glp_game(tex_id, game_rect.x, game_rect.y, game_rect.w, game_rect.h, flip, cfg.smooth);

@@ -24,10 +24,11 @@ int  hdr_screen_peak(void);         /* what the screen says about itself, in nit
 
 /* A picture.  hdr_begin returns the framebuffer to draw it into; 0: draw into the window, without HDR.  In there (1, 1, 1) is paper
    white and everything is as in SDR.  Only hdr_game draws brighter things: the game's picture (tex, as it is or from a shader) at
-   x, y, w, h.  own: the picture as the game drew it, cols columns of the arcade's, each scale pixels wide.  hdr_show shows it all.
+   x, y, w, h.  own: the picture as the game drew it, scale pixels for each of the arcade's, whose columns begin at first (16:9 has more
+   at the sides).  hdr_show shows it all.
    True for the first one: from now on, nothing in the window itself can be seen */
 unsigned hdr_begin(int w, int h);
-void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int scale, int x, int y, int w, int h, bool smooth);
+void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int first, int scale, int x, int y, int w, int h, bool smooth);
 bool hdr_show(const hdr_settings *s, bool vsync);
 
 void hdr_swapped(void);             /* OpenGL has shown a picture in the window: an HDR picture that still covers it can go */

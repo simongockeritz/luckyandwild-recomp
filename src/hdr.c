@@ -460,14 +460,15 @@ static const char *vs_src =
 "}\n";
 
 /* How bright the game's own picture is on average.  At every hit the game makes the whole screen white for one picture, and that must
-   not become brighter than white.  Other pictures have at most 0.66, these at least 0.91.  First every line by itself, then all */
+   not become brighter than white: these have at least 0.91.  Others have at most 0.5, and 0.66 when the windscreen breaks.  Only the
+   arcade's own columns count: at 16:9 the sides can be black.  First every line by itself, then all */
 static const char *lines_src =
 "#version 330 core\n"
-"uniform sampler2D tex; uniform int cols, scale;\n"
+"uniform sampler2D tex; uniform int first, cols, scale;\n"
 "out vec4 frag;\n"
 "void main() {\n"
 "  float sum = 0.0; int y = int(gl_FragCoord.x) * scale + scale / 2;\n"
-"  for (int x = 0; x < cols; x++) sum += dot(pow(texelFetch(tex, ivec2(x * scale + scale / 2, y), 0).rgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));\n"
+"  for (int x = 0; x < cols; x++) sum += dot(pow(texelFetch(tex, ivec2((first + x) * scale + scale / 2, y), 0).rgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));\n"
 "  frag = vec4(sum / float(cols));\n"
 "}\n";
 static const char *mean_src =
@@ -535,16 +536,16 @@ static void draw(GLuint p, GLuint fbo, int fw, int fh, int x, int y, int w, int 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-/* from: a texture of cols columns.  One number for each of its lines, or for all */
-static void average(GLuint p, GLuint from, GLuint to, int cols, int scale, int n)
+/* of cols columns in a texture, from first on.  One number for each of its lines, or for all */
+static void average(GLuint p, GLuint from, GLuint to, int first, int cols, int scale, int n)
 {
     glUseProgram(p); glBindTexture(GL_TEXTURE_2D, from);
-    glUniform1i(glGetUniformLocation(p, "tex"), 0); glUniform1i(glGetUniformLocation(p, "cols"), cols); glUniform1i(glGetUniformLocation(p, "scale"), scale);
+    glUniform1i(glGetUniformLocation(p, "tex"), 0); glUniform1i(glGetUniformLocation(p, "first"), first); glUniform1i(glGetUniformLocation(p, "cols"), cols); glUniform1i(glGetUniformLocation(p, "scale"), scale);
     glBindFramebuffer(GL_FRAMEBUFFER, mean_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
     draw(p, mean_fbo, n, 1, 0, 0, n, 1);
 }
 
-void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int scale, int x, int y, int w, int h, bool smooth)
+void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int first, int scale, int x, int y, int w, int h, bool smooth)
 {
     glActiveTexture(GL_TEXTURE0); glDisable(GL_BLEND);
     if (!p_look) {
@@ -553,8 +554,8 @@ void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int s
     }
     glBindVertexArray(vao);
     filter(own, GL_NEAREST);
-    average(p_lines, own, lines_tex, cols, scale, LW_VIS_H);
-    average(p_mean, lines_tex, mean_tex, LW_VIS_H, 1, 1);
+    average(p_lines, own, lines_tex, first, LW_VIS_W, scale, LW_VIS_H);
+    average(p_mean, lines_tex, mean_tex, 0, LW_VIS_H, 1, 1);
     glActiveTexture(GL_TEXTURE0 + 1); glBindTexture(GL_TEXTURE_2D, mean_tex); glActiveTexture(GL_TEXTURE0);
     filter(tex, smooth ? GL_LINEAR : GL_NEAREST);
     glUseProgram(p_look); glUniform1i(glGetUniformLocation(p_look, "tex"), 0); glUniform1i(glGetUniformLocation(p_look, "mean"), 1);
@@ -572,9 +573,9 @@ bool hdr_update(void *window, bool want)
     return false;
 }
 unsigned hdr_begin(int w, int h) { (void)w; (void)h; return 0; }
-void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int scale, int x, int y, int w, int h, bool smooth)
+void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int first, int scale, int x, int y, int w, int h, bool smooth)
 {
-    (void)s; (void)tex; (void)own; (void)cols; (void)scale; (void)x; (void)y; (void)w; (void)h; (void)smooth;
+    (void)s; (void)tex; (void)own; (void)first; (void)scale; (void)x; (void)y; (void)w; (void)h; (void)smooth;
 }
 bool hdr_show(const hdr_settings *s, bool vsync) { (void)s; (void)vsync; return false; }
 void hdr_swapped(void) {}
