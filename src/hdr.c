@@ -140,7 +140,7 @@ static BOOL (WINAPI *share_unlock)(HANDLE share, GLint n, HANDLE *objects);
 static HWND cover;                      /* the child window */
 static bool running, covering, broken;  /* covering: it can be seen.  broken: to be ended in the next turn */
 static ID3D11Device *device; static ID3D11DeviceContext *context;
-static IDXGISwapChain3 *chain; static HANDLE chain_free; static bool room, tearing;      /* room: the screen has taken the last picture */
+static IDXGISwapChain3 *chain; static HANDLE chain_free; static bool room, tearing; static ULONGLONG shown;       /* room: the screen has taken the last picture; shown: when that was handed over */
 static ID3D11RenderTargetView *back;
 static ID3D11VertexShader *d3d_vs; static ID3D11PixelShader *d3d_ps; static ID3D11Buffer *d3d_numbers;
 static ID3D11Texture2D *shared; static ID3D11ShaderResourceView *shared_view;
@@ -290,7 +290,8 @@ static bool start(HWND window, IDXGIAdapter1 *card)
     IDXGIFactory2_MakeWindowAssociation(f, cover, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
     IDXGIFactory2_Release(f);
     if (FAILED(hr)) return failed("DXGI cannot show a picture", hr);
-    IDXGISwapChain3_SetMaximumFrameLatency(chain, 1); chain_free = IDXGISwapChain3_GetFrameLatencyWaitableObject(chain); room = false;     /* no picture waits behind another one */
+    IDXGISwapChain3_SetMaximumFrameLatency(chain, 1); chain_free = IDXGISwapChain3_GetFrameLatencyWaitableObject(chain);      /* no picture waits behind another one */
+    room = false; shown = GetTickCount64();
     return make_pictures(window, r.right, r.bottom);
 }
 
@@ -306,7 +307,7 @@ bool hdr_update(void *window, bool want)
     if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
-        tries = now - since > 10000 ? 0 : tries + 1; look_again = try_again = now + (500u << (tries < 6 ? tries : 6));
+        tries = now - since > 10000 ? 0 : tries + 1; look_again = now + 500; try_again = now + (500u << (tries < 6 ? tries : 6));
     }
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     if (monitor == on && now < look_again) return running;
@@ -355,9 +356,7 @@ static bool wait_for_room(DWORD ms) { return room = room || WaitForSingleObjectE
 
 bool hdr_show(const hdr_settings *s, bool vsync)
 {
-    static ULONGLONG shown;
     if (!running || broken || !locked) return false;
-    if (!covering) shown = GetTickCount64();
     if (!wait_for_room(16)) {
         /* The screen is off, or the graphics card is gone.  Another picture would only wait behind the last one, and up to 64 of them would
            come first when the screen is back.  So this one is left out, and the game goes on at about its own speed.  If it takes long,
