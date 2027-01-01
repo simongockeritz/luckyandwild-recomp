@@ -105,12 +105,14 @@ static const int peaks[] = { 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 160
 #define PEAKS (int)(sizeof peaks / sizeof peaks[0])
 #define PAPERS (int)(sizeof papers / sizeof papers[0])
 
-/* the value of the list (n long) that is nearest to v, or some further on, in a circle */
-static int from_list(const int *list, int n, int v, int on)
+/* the value of the list (n long) that is nearest to v (dir 0), or the next one above or below it, in a circle */
+static int from_list(const int *list, int n, int v, int dir)
 {
-    int k = 0;
-    for (int i = 1; i < n; i++) if (abs(list[i] - v) < abs(list[k] - v)) k = i;
-    return list[(k + on + n) % n];
+    int k = dir > 0 ? 0 : n - 1;
+    if (dir > 0) { for (int i = n - 1; i >= 0; i--) if (list[i] > v) k = i; }
+    else if (dir < 0) { for (int i = 0; i < n; i++) if (list[i] < v) k = i; }
+    else for (int i = 0; i < n; i++) if (abs(list[i] - v) < abs(list[k] - v)) k = i;
+    return list[k];
 }
 
 static void load_settings(void)
@@ -534,16 +536,15 @@ static bool gl_start(bool tell)
     SDL_GL_SetSwapInterval(cfg.vsync ? 1 : 0);
     gpu_ok = lw_gpu_init(&roms) != 0;
     if (!gpu_ok) fprintf(stderr, "GPU renderer unavailable: %s\n", lw_gpu_error());
-    hdr_init(SDL_GL_GetProcAddress);
+    hdr_init(base_dir, SDL_GL_GetProcAddress);
     return true;
 }
 
-/* OpenGL once more, after a restart of the graphics driver or when HDR is turned on in the menu.  If it is not there yet, the game
-   waits and tries again */
-static void gl_again(void)
+/* OpenGL once more, after a restart of the graphics driver (gone) or when HDR is turned on in the menu.  If it is not there yet, the
+   game waits and tries again */
+static void gl_again(bool gone)
 {
     if (glctx) {
-        bool gone = lwgl_lost();
         if (gone) hdr_lost(); else hdr_close();
         shd_lost(gone); SDL_GL_DeleteContext(glctx); glctx = NULL;
     }
@@ -562,12 +563,11 @@ static void *window_handle(void)
     return NULL;
 }
 
+/* in nits.  Below the lowest value of the list is not believed: now and then Windows says far too little */
 static int hdr_peak(void)
 {
-    if (cfg.hdr_peak) return cfg.hdr_peak;
-    int can = hdr_screen_peak(), p = peaks[0];
-    for (int i = 0; i < PEAKS; i++) if (peaks[i] <= 1000 && (!can || peaks[i] <= can)) p = peaks[i];
-    return p;
+    int can = hdr_screen_peak();
+    return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[0] ? peaks[0] : can;
 }
 
 /* in every turn of the main loop: HDR begins and ends here */
@@ -575,9 +575,10 @@ static void sync_hdr(void)
 {
     static Uint32 last;
     bool want = cfg.hdr != HDR_OFF, was = hdr_on;
-    if (use_gl && want && !gl_tells) gl_again();
+    if (use_gl && want && !gl_tells) gl_again(false);
     hdr_on = glctx || !use_gl ? hdr_update(use_gl ? window_handle() : NULL, want) : false;
-    if (use_gl && glctx && want && ((was && !hdr_on) || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost()) gl_again(); }
+    /* asked also after HDR was turned off again: this OpenGL stays, and the driver does not end the game then */
+    if (glctx && gl_tells && ((was && !hdr_on) || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost() | hdr_card_gone()) gl_again(true); }
 }
 
 static void window_size_for_scale(int s, int *w, int *h)
@@ -757,7 +758,7 @@ static bool about_hdr(char *out, size_t n)
     switch (menu_sel) {
     case M_HDR: snprintf(out, n, "%s", look[cfg.hdr]); break;
     case M_HDRPEAK: snprintf(out, n, hdr_screen_peak() ? "The brightest your screen can show.  It says %d nits" : "The brightest your screen can show", hdr_screen_peak()); break;
-    case M_HDRPAPER: snprintf(out, n, "How bright white is, in the menu and the calm parts"); break;
+    case M_HDRPAPER: snprintf(out, n, "How bright white is, and with it the whole picture"); break;
     case M_HDRCONTRAST: snprintf(out, n, "More makes the dark parts darker.  5 is normal"); break;
     default: snprintf(out, n, "On: stronger colours than the game had (P3)"); break;
     }
@@ -1185,7 +1186,7 @@ int main(int argc, char **argv)
         }
 
         sync_hdr();
-        if (use_gl && !glctx) { SDL_Delay(200); gl_again(); continue; }      /* the graphics driver is still restarting */
+        if (use_gl && !glctx) { SDL_Delay(200); gl_again(false); continue; }      /* the graphics driver is still restarting */
         if (wiz_active()) { wiz_update(0); if (!wiz_active()) save_settings(); }
         if (map_active()) { map_update(0); if (!map_active()) { save_settings(); osd("Controller buttons saved"); } }
         Uint64 now = SDL_GetPerformanceCounter();

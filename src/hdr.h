@@ -11,8 +11,8 @@ typedef struct {
     bool wide;              /* the game's colours are P3 (D65), not sRGB */
 } hdr_settings;
 
-/* getproc: finds OpenGL functions, NULL: no OpenGL.  Once more after OpenGL was started again */
-void hdr_init(void *(*getproc)(const char *name));
+/* base_dir: the folder of the game, ends with a slash.  getproc: finds OpenGL functions, NULL: no OpenGL.  Once more after OpenGL was started again */
+void hdr_init(const char *base_dir, void *(*getproc)(const char *name));
 
 /* In every turn of the main loop: begins or ends HDR, as the settings (want), Windows and the screen that the window is on allow.
    True while it is on */
@@ -32,6 +32,7 @@ bool hdr_show(const hdr_settings *s, bool vsync);
 
 void hdr_swapped(void);             /* OpenGL has shown a picture in the window: an HDR picture that still covers it can go */
 void hdr_close(void);
-void hdr_lost(void);                /* instead of hdr_close after a restart of the graphics driver: OpenGL is gone */
+bool hdr_card_gone(void);           /* Direct3D has found the graphics card gone since the last time this was asked.  Then OpenGL is gone too, even if it does not say so */
+void hdr_lost(void);                /* instead of hdr_close when OpenGL is gone */
 
 #endif

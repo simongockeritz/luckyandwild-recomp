@@ -164,8 +164,8 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 
 ## HDR
 
-On an HDR screen, bright things such as explosions and muzzle flashes get brighter than white. The dark and middle parts of
-the picture stay about as they are. It works with every shader, both renderers, all frame rate settings, and G-Sync or FreeSync.
+On an HDR screen, bright things such as explosions and muzzle flashes get brighter than white. Dark parts of the picture stay as
+they are. It works with every shader, both renderers, all frame rate settings, and G-Sync or FreeSync.
 
 To turn it on:
 
@@ -176,9 +176,9 @@ To turn it on:
 
 | Option | What it does | At first |
 |---|---|---|
-| HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter | Off |
-| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or less if the screen says so |
-| HDR paper white | How bright white is in the menu and in the calm parts of the picture, 80 to 600 nits | 200 nits |
+| HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones a little too | Off |
+| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less |
+| HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
 | HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
 | HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
 
@@ -186,7 +186,8 @@ The other four are only there while HDR is not Off. Menu, texts and the Sinden b
 neither is the white flash at every hit.
 
 - **If HDR cannot work**, you see the normal picture, and the menu says why: it is off in Windows, the screen has no HDR, or there is
-  an error. Your choice stays, and HDR starts by itself as soon as it can.
+  an error. Your choice stays, and HDR starts by itself as soon as it can. Only if HDR ended the game while it started, the next
+  start is without it, until you choose it again.
 - It needs Windows 10 or 11 and a graphics driver that lets OpenGL and Direct3D share a picture. It was tested with an NVIDIA
   graphics card only.
 - With HDR: Off the picture goes to the screen as it always did.
@@ -205,7 +206,7 @@ neither is the white flash at every hit.
   generator, C355 sprites and C116 palette (renderer in `src/video.c`, and as an OpenGL shader in
   `src/gpu_render.c`), the 6809 sound CPU with the YM2151 (ymfm) and C140 PCM chips, and the C68 I/O
   microcontroller (an M37450) that reads the wheel, pedals and guns.
-- **HDR.** OpenGL cannot show HDR on Windows. So it draws into a texture of 16-bit floating point numbers that it shares with
+- **HDR.** OpenGL alone has no dependable way to show HDR on Windows. So it draws into a texture of 16-bit floating point numbers that it shares with
   Direct3D 11, and that shows the picture as HDR10 (`src/hdr.c`).
 - **Guns.** The cabinet's guns are potentiometers. To put the crosshair exactly under your mouse or Sinden
   cursor, the port runs the game's own calibration formula backwards.

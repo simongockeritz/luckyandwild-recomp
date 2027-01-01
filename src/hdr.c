@@ -1,12 +1,12 @@
 /* HDR: bright things get brighter than white.
  *
- * OpenGL cannot show HDR on Windows.  So OpenGL draws the picture into a texture that it shares with Direct3D 11
+ * OpenGL alone has no dependable way to show HDR on Windows.  So it draws the picture into a texture that it shares with Direct3D 11
  * (WGL_NV_DX_interop2), Direct3D turns it into HDR10 (BT.2020, PQ, 10 bits), and DXGI shows it.  That needs a window in which
  * OpenGL has never drawn: a child window, as large as the game's own.  It lets the mouse through and never has the focus, so the
  * light guns, mouse, keys, Alt+Enter and all the rest go on with the game's window.  OpenGL stays there too, unseen.
  *
  * Why HDR10 and not 16-bit floating point, which DXGI can show as well: Windows put those pictures through its compositor on one
- * of four screens, and then G-Sync does not work and every picture comes 16 ms later.
+ * of four screens, and then G-Sync does not work.
  *
  * The shared texture has 16-bit floating point numbers: (nits / paper white) ^ (1 / 2.2), in the colours of sRGB.  So 0 to 1 is what
  * it is in SDR, menu and text can be drawn and blended as ever, and only the game's picture has more than 1.  With P3 colours
@@ -44,7 +44,8 @@ static bool fail(const char *fmt, ...)
     va_list ap; va_start(ap, fmt); vsnprintf(problem, sizeof problem, fmt, ap); va_end(ap);
     return false;
 }
-static bool failed(const char *what, HRESULT hr) { return fail("HDR does not work: %s (error %08lx)", what, (unsigned long)hr); }
+/* what: at most 44 characters, then it all fits into the line of the menu */
+static bool failed(const char *what, HRESULT hr) { return fail("HDR error %08lx: %s", (unsigned long)hr, what); }
 
 /* ---- Windows' libraries ---- */
 static HRESULT (WINAPI *create_factory)(REFIID, void **);
@@ -63,6 +64,22 @@ static bool open_libraries(void)
     create_device = (PFN_D3D11_CREATE_DEVICE)from_windows("d3d11.dll", "D3D11CreateDevice");
     if (create_factory && create_device) compile = (pD3DCompile)from_windows("d3dcompiler_47.dll", "D3DCompile");
     return compile || fail("HDR needs Windows 10 or 11");
+}
+
+/* ---- the mark ---- */
+/* An error in the graphics driver can end the game while HDR starts, and then it would do so at every start.  So this file is there until some
+   pictures have been shown.  If it is still there at the next start, HDR waits until it is chosen again (shader.c does the same with shaders) */
+static wchar_t mark[1100]; static bool marked, ended_last_time;
+
+static void set_mark(bool on)
+{
+    if (on == marked || !mark[0]) return;
+    marked = on;
+    if (!on) { DeleteFileW(mark); return; }
+    HANDLE f = CreateFileW(mark, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    static const char why[] = "HDR is starting.  If this file stays, HDR has ended the game\r\n"; DWORD n;
+    WriteFile(f, why, sizeof why - 1, &n, NULL); FlushFileBuffers(f); CloseHandle(f);      /* not only in Windows' memory */
 }
 
 /* ---- the graphics card ---- */
@@ -99,10 +116,10 @@ static bool could_have_hdr(const wchar_t *device)
     for (UINT32 i = 0; i < paths; i++) {
         DISPLAYCONFIG_SOURCE_DEVICE_NAME name = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof name, path[i].sourceInfo.adapterId, path[i].sourceInfo.id } };
         if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || wcscmp(name.viewGdiDeviceName, device)) continue;
-        /* the second one is for Windows 11 24H2 and later.  There the first one also says yes for a screen that only has more colours */
+        /* the new one is there since Windows 11 24H2.  The old one also says yes for a screen that only has its colours managed */
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 now = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof now, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO old = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof old, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
-        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS ? now.highDynamicRangeSupported : DisplayConfigGetDeviceInfo(&old.header) == ERROR_SUCCESS && old.advancedColorSupported) return true;
+        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS ? now.highDynamicRangeSupported : DisplayConfigGetDeviceInfo(&old.header) == ERROR_SUCCESS && old.advancedColorSupported && !old.wideColorEnforced) return true;
     }
     return false;
 }
@@ -138,29 +155,28 @@ static BOOL (WINAPI *share_lock)(HANDLE share, GLint n, HANDLE *objects);
 static BOOL (WINAPI *share_unlock)(HANDLE share, GLint n, HANDLE *objects);
 
 static HWND cover;                      /* the child window */
-static bool running, covering, broken;  /* covering: it can be seen.  broken: to be ended in the next turn */
+static bool running, covering, broken, asleep;  /* covering: it can be seen.  broken: to be ended in the next turn.  asleep: because the screen takes no pictures */
 static ID3D11Device *device; static ID3D11DeviceContext *context;
 static IDXGISwapChain3 *chain; static HANDLE chain_free; static bool room, tearing; static ULONGLONG shown;       /* room: the screen has taken the last picture; shown: when that was handed over */
 static ID3D11RenderTargetView *back;
 static ID3D11VertexShader *d3d_vs; static ID3D11PixelShader *d3d_ps; static ID3D11Buffer *d3d_numbers;
 static ID3D11Texture2D *shared; static ID3D11ShaderResourceView *shared_view;
 static HANDLE share, share_tex; static bool locked;     /* locked: OpenGL may use it, Direct3D may not */
-static GLuint gl_tex, gl_fbo; static int width, height, shared_w, shared_h;
+static GLuint gl_tex, gl_fbo; static int width, height, shared_w, shared_h, pictures;
 
 #define CHAIN_FLAGS (DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))
 
 static const char *d3d_src =
 "Texture2D<float4> picture : register(t0);\n"
-"cbuffer numbers : register(b0) { float white; int lines; float2 unused; };\n"
+"cbuffer numbers : register(b0) { float white, peak; int lines, unused; };\n"
 "float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3.0 : -1.0, i == 2 ? -3.0 : 1.0, 0.0, 1.0); }\n"
 "static const float3x3 to2020 = { 0.6274039, 0.3292830, 0.0433131, 0.0690973, 0.9195404, 0.0113623, 0.0163914, 0.0880133, 0.8955953 };\n"
+"float3 pq(float3 nits) { float3 y = pow(saturate(nits / 10000.0), 0.1593017578125); return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375); }\n"
 "float4 ps(float4 pos : SV_Position) : SV_Target {\n"
 "  int2 at = int2(pos.xy); float3 c = picture.Load(int3(at.x, lines - 1 - at.y, 0)).rgb;\n"
 "  if (!any(c)) return float4(0.0, 0.0, 0.0, 1.0);\n"
-"  float3 y = pow(saturate(mul(to2020, sign(c) * pow(abs(c), 2.2)) * (white / 10000.0)), 0.1593017578125);\n"
-"  float3 pq = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);\n"
 "  float noise = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715)))) - 0.5;\n"     /* hides the steps of 10 bits */
-"  return float4(pq + noise / 1023.0, 1.0);\n"
+"  return float4(min(pq(mul(to2020, sign(c) * pow(abs(c), 2.2)) * white) + noise / 1023.0, pq(peak)), 1.0);\n"
 "}\n";
 
 static ID3DBlob *compiled(const char *entry, const char *target)
@@ -246,6 +262,7 @@ static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 
 static void stop(void)
 {
+    set_mark(false);
     free_shared();
     if (gl_fbo) { glDeleteFramebuffers(1, &gl_fbo); gl_fbo = 0; }
     if (share) { share_close(share); share = NULL; }
@@ -262,13 +279,14 @@ static void stop(void)
 static bool start(HWND window, IDXGIAdapter1 *card)
 {
     HRESULT hr; RECT r; GetClientRect(window, &r);
-    if (!card) return fail("HDR does not work: no Direct3D for the graphics card that OpenGL uses");
+    if (!card) return fail("HDR does not work: OpenGL's graphics card has no Direct3D");
     share_open = (HANDLE (WINAPI *)(void *))getproc("wglDXOpenDeviceNV"); share_close = (BOOL (WINAPI *)(HANDLE))getproc("wglDXCloseDeviceNV");
     share_add = (HANDLE (WINAPI *)(HANDLE, void *, GLuint, GLenum, GLenum))getproc("wglDXRegisterObjectNV");
     share_remove = (BOOL (WINAPI *)(HANDLE, HANDLE))getproc("wglDXUnregisterObjectNV");
     share_lock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXLockObjectsNV"); share_unlock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXUnlockObjectsNV");
     if (!share_open || !share_close || !share_add || !share_remove || !share_lock || !share_unlock) return fail("HDR does not work with this graphics driver");
 
+    set_mark(true); pictures = 0;
     if (FAILED(hr = create_device((IDXGIAdapter *)card, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context))) return failed("Direct3D does not start", hr);
     if (!(share = share_open(device))) return failed("OpenGL and Direct3D do not work together", GetLastError());
     if (!make_shaders()) return false;
@@ -297,17 +315,31 @@ static bool start(HWND window, IDXGIAdapter1 *card)
 
 static void look_init(void);
 static HWND game_window;
-void hdr_init(void *(*gp)(const char *name)) { getproc = gp; look_init(); }
+void hdr_init(const char *base_dir, void *(*gp)(const char *name))
+{
+    getproc = gp; look_init();
+    if (mark[0]) return;
+    char path[1100]; snprintf(path, sizeof path, "%shdr_starts.txt", base_dir);
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, mark, 1100)) { mark[0] = 0; return; }
+    ended_last_time = GetFileAttributesW(mark) != INVALID_FILE_ATTRIBUTES;
+    if (ended_last_time) DeleteFileW(mark);
+}
+
+/* When to try again after something went wrong, for the n-th time in a row.  Every try stops the game for about a tenth of a second.  So after a minute only
+   something new leads to another one: another screen, HDR switched on in Windows, the window in front again, or the option chosen again.
+   A screen that is off is different: nobody tells when it is on again, and nobody sees the tries */
+static ULONGLONG next_try(ULONGLONG now, unsigned n) { return n < 7 ? now + (500u << n) : asleep ? now + 30000 : ~0ull; }
 
 bool hdr_update(void *window, bool want)
 {
     static ULONGLONG look_again, try_again, since; static unsigned tries; static HMONITOR on; static bool closed, was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
-    if (!want) { running = false; closed = true; state = HDR_FINE; problem[0] = 0; return false; }
+    if (!want) { running = ended_last_time = false; closed = true; state = HDR_FINE; problem[0] = 0; return false; }
+    if (ended_last_time) { state = HDR_ERROR; return fail("HDR ended the game last time.  Set it to Off and on again to try"); }
     if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
-        tries = now - since > 10000 ? 0 : tries + 1; look_again = now + 500; try_again = now + (500u << (tries < 6 ? tries : 6));
+        tries = now - since > 10000 ? 0 : tries + 1; look_again = now + 500; try_again = next_try(now, tries);
     }
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     if (monitor == on && now < look_again) return running;
@@ -329,14 +361,17 @@ bool hdr_update(void *window, bool want)
         stop();
         IDXGIAdapter1 *card = opengl_card();
         if (start(window, card)) { running = true; since = now; state = HDR_FINE; problem[0] = 0; }
-        /* trying costs a picture or two, so not too often if it does not help */
-        else { stop(); try_again = now + (500u << (tries < 6 ? tries : 6)); tries++; }
+        else { stop(); asleep = false; try_again = next_try(now, tries++); }
         RELEASE(IDXGIAdapter1, card);
     }
     return running;
 }
 
 /* ---- the picture ---- */
+static bool card_gone;
+bool hdr_card_gone(void) { bool gone = card_gone; card_gone = false; return gone; }
+static void broke(void) { broken = true; if (FAILED(ID3D11Device_GetDeviceRemovedReason(device))) card_gone = true; }
+
 unsigned hdr_begin(int w, int h)
 {
     if (!running || broken) return 0;
@@ -345,9 +380,9 @@ unsigned hdr_begin(int w, int h)
         ID3D11DeviceContext_ClearState(context); RELEASE(ID3D11RenderTargetView, back);
         SetWindowPos(cover, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER);
         HRESULT hr = IDXGISwapChain3_ResizeBuffers(chain, 0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, CHAIN_FLAGS);
-        if (FAILED(hr) ? !failed("the picture's size cannot be changed", hr) : !make_pictures(game_window, w, h)) { broken = true; return 0; }
+        if (FAILED(hr) ? !failed("the picture's size cannot be changed", hr) : !make_pictures(game_window, w, h)) { broke(); return 0; }
     }
-    if (!locked) { broken = true; return 0; }
+    if (!locked) { broke(); return 0; }
     return gl_fbo;
 }
 
@@ -362,14 +397,14 @@ bool hdr_show(const hdr_settings *s, bool vsync)
            come first when the screen is back.  So this one is left out, and the game goes on at about its own speed.  If it takes long,
            OpenGL has a try */
         HRESULT gone = ID3D11Device_GetDeviceRemovedReason(device);
-        if (FAILED(gone)) broken = !failed("the graphics driver was restarted", gone);
-        else if (GetTickCount64() - shown > 1000) broken = !fail("HDR does not work: the screen takes no picture");
+        if (FAILED(gone)) { failed("the graphics driver was restarted", gone); broken = card_gone = true; }
+        else if (GetTickCount64() - shown > 1000) broken = asleep = !fail("HDR does not work: the screen takes no picture");
         return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glFlush();
     BOOL ok = share_unlock(share, 1, &share_tex); locked = false;
-    if (!ok) { failed("OpenGL does not hand over the picture", GetLastError()); broken = true; return false; }
-    struct { float white; int lines; float unused[2]; } n = { (float)(s->paper < s->peak ? s->paper : s->peak), height, { 0, 0 } };
+    if (!ok) { failed("OpenGL does not hand over the picture", GetLastError()); broke(); return false; }
+    struct { float white, peak; int lines, unused; } n = { (float)(s->paper < s->peak ? s->paper : s->peak), (float)s->peak, height, 0 };
     D3D11_VIEWPORT v = { 0, 0, (float)width, (float)height, 0, 1 }; ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_UpdateSubresource(context, (ID3D11Resource *)d3d_numbers, 0, NULL, &n, 0, 0);
     ID3D11DeviceContext_OMSetRenderTargets(context, 1, &back, NULL); ID3D11DeviceContext_RSSetViewports(context, 1, &v);
@@ -379,14 +414,15 @@ bool hdr_show(const hdr_settings *s, bool vsync)
     ID3D11DeviceContext_Draw(context, 3, 0);
     ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &none);
     HRESULT hr = IDXGISwapChain3_Present(chain, vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
-    if (FAILED(hr)) { failed("the picture cannot be shown", hr); broken = true; return false; }
-    bool first = !covering; room = false; shown = GetTickCount64();
+    if (FAILED(hr)) { failed("the picture cannot be shown", hr); broke(); return false; }
+    bool first = !covering; room = asleep = false; shown = GetTickCount64();
     if (first) { ShowWindow(cover, SW_SHOWNA); covering = true; }
+    if (++pictures == 30) set_mark(false);
     /* now, and not before the next picture: so the game looks at mouse and keys for it as late as it can */
     wait_for_room(100);
     /* this takes a quarter of a millisecond, and now there is time for it */
     locked = share_lock(share, 1, &share_tex) != 0;
-    if (!locked) { failed("OpenGL does not get the picture back", GetLastError()); broken = true; }
+    if (!locked) { failed("OpenGL does not get the picture back", GetLastError()); broke(); }
     return first;
 }
 
@@ -407,7 +443,7 @@ static const char *vs_src =
 "}\n";
 
 /* How bright the game's own picture is on average.  At every hit the game makes the whole screen white for one picture, and that must
-   not become brighter than white.  Other pictures have at most 0.65, these at least 0.92.  First every line by itself, then all */
+   not become brighter than white.  Other pictures have at most 0.66, these at least 0.91.  First every line by itself, then all */
 static const char *lines_src =
 "#version 330 core\n"
 "uniform sampler2D tex; uniform int cols, scale;\n"
@@ -512,7 +548,7 @@ void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int s
 
 #else
 int hdr_screen_peak(void) { return 0; }
-void hdr_init(void *(*getproc)(const char *name)) { (void)getproc; }
+void hdr_init(const char *base_dir, void *(*getproc)(const char *name)) { (void)base_dir; (void)getproc; }
 bool hdr_update(void *window, bool want)
 {
     (void)window; state = want ? HDR_ERROR : HDR_FINE; snprintf(problem, sizeof problem, "%s", want ? "HDR is only there on Windows" : "");
@@ -526,5 +562,6 @@ void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int s
 bool hdr_show(const hdr_settings *s, bool vsync) { (void)s; (void)vsync; return false; }
 void hdr_swapped(void) {}
 void hdr_close(void) {}
+bool hdr_card_gone(void) { return false; }
 void hdr_lost(void) {}
 #endif
