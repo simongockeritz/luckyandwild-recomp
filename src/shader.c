@@ -278,7 +278,8 @@ bool shd_load(int i, bool curved)
         if (GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) return fail("shaders/%s is missing", file);
 #endif
         libra_shader_preset_t preset = NULL;
-        filter_chain_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .glsl_version = 330 };
+        /* its cache in %LOCALAPPDATA% grows with every load, by up to 1 MB, and only CRT Royale would load faster with it, by 0.2 s */
+        filter_chain_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .glsl_version = 330, .disable_cache = true };
         note_loading(shd_id(i));
         bool bad = failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))
                 || failed(shd_name(i), p_gl_filter_chain_create(&preset, gl_for_librashader, &opt, &chain));
