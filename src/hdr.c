@@ -325,48 +325,54 @@ void hdr_init(const char *base_dir, void *(*gp)(const char *name))
     if (marked) waits = "HDR ended the game last time.  Off and on again tries it";
 }
 
-/* When to try again after something went wrong, for the n-th time in a row.  Every try stops the game for about a tenth of a second.  So after a minute only
-   something new leads to another one: another screen, HDR switched on in Windows, the window in front again, or the option chosen again.
-   A screen that is off is different: nobody tells when it is on again, and nobody sees the tries */
-static ULONGLONG next_try(ULONGLONG now, unsigned n) { return n < 7 ? now + (500u << n) : asleep ? now + 30000 : ~0ull; }
+static ULONGLONG since;                         /* when HDR began the last time */
+static unsigned errors, naps, restarts;         /* in a row: until HDR has run for ten seconds */
 
-static ULONGLONG since;         /* when HDR began the last time */
+/* When to try again after something went wrong.  Every try stops the game for about a tenth of a second.  So after a minute of errors only something
+   new leads to another one: another screen, HDR switched on in Windows, the window in front again, or the option chosen again.
+   A screen that is off (a nap) is different: nobody tells when it is on again, and nobody sees the tries */
+static ULONGLONG next_try(ULONGLONG now)
+{
+    if (asleep) return now + (naps < 6 ? 500u << naps++ : 30000);
+    return errors < 7 ? now + (500u << errors++) : ~0ull;
+}
 
 bool hdr_update(void *window, bool want)
 {
-    static ULONGLONG look_again, try_again; static unsigned tries; static HMONITOR on; static bool closed, was_front;
+    static ULONGLONG look_again, try_again; static HMONITOR on; static bool closed, was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
     if (!want) {
         if (waits) { waits = NULL; set_mark(false); }
         running = false; closed = true; state = HDR_FINE; problem[0] = 0; return false;
     }
     if (waits) { state = HDR_ERROR; return fail("%s", waits); }
-    if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
+    if (closed) { closed = false; look_again = try_again = 0; errors = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
-        tries = now - since > 10000 ? 0 : tries + 1; look_again = now + 500; try_again = next_try(now, tries);
+        if (now - since > 10000) errors = naps = restarts = 0;
+        look_again = now + 500; try_again = next_try(now);
     }
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     if (monitor == on && now < look_again) return running;
     bool front = GetForegroundWindow() == (HWND)window, back_again = front && !was_front;
-    if (monitor != on || (back_again && !running)) { on = monitor; try_again = 0; tries = 0; }
+    if (monitor != on || (back_again && !running)) { on = monitor; try_again = 0; errors = 0; }
     was_front = front; look_again = now + 500; state = HDR_ERROR;
     if (!getproc) return fail("HDR needs OpenGL 3.3");
     if (!open_libraries()) return false;
 
     int was = screen;
     if (!look_at_screen(monitor)) { screen = NOT_SEEN; screen_peak = 0; }
-    if ((int)screen != was) { try_again = 0; tries = 0; }
+    if ((int)screen != was) { try_again = 0; errors = 0; }
     if (screen != HAS_HDR) {
         running = false;
         if (screen == HAS_IT_OFF) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows.  Windows + Alt + B turns it on"); }
         if (screen == HAS_NONE) { state = HDR_NO_SCREEN; fail("This screen has no HDR"); }
-    } else if (running) state = HDR_FINE;
+    } else if (running) { state = HDR_FINE; if (now - since > 10000) errors = naps = restarts = 0; }
     else if (now >= try_again && !IsIconic(window)) {
         stop();
         IDXGIAdapter1 *card = opengl_card();
         if (start(window, card)) { running = true; since = now; state = HDR_FINE; problem[0] = 0; }
-        else { stop(); asleep = false; try_again = next_try(now, tries++); }
+        else { stop(); asleep = false; try_again = next_try(now); }
         RELEASE(IDXGIAdapter1, card);
     }
     return running;
@@ -407,8 +413,8 @@ bool hdr_show(const hdr_settings *s, bool vsync)
         return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glFlush();
-    BOOL ok = share_unlock(share, 1, &share_tex); locked = false;
-    if (!ok) { failed("OpenGL does not hand over the picture", GetLastError()); broke(); return false; }
+    locked = !share_unlock(share, 1, &share_tex);
+    if (locked) { failed("OpenGL does not hand over the picture", GetLastError()); broke(); return false; }
     struct { float white, peak; int lines, unused; } n = { (float)(s->paper < s->peak ? s->paper : s->peak), (float)s->peak, height, 0 };
     D3D11_VIEWPORT v = { 0, 0, (float)width, (float)height, 0, 1 }; ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_UpdateSubresource(context, (ID3D11Resource *)d3d_numbers, 0, NULL, &n, 0, 0);
@@ -436,8 +442,8 @@ void hdr_close(void) { stop(); }
 void hdr_lost(void)
 {
     /* Twice in a row soon after HDR has begun: then it is the reason.  Windows ends in a blue screen after more than five within a minute */
-    static int soon; soon = GetTickCount64() - since < 10000 ? soon + 1 : 0;
-    if (soon > 1) { soon = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
+    restarts = GetTickCount64() - since < 10000 ? restarts + 1 : 0; since = 0;
+    if (restarts > 1) { restarts = 0; waits = "HDR restarts the graphics driver.  Off and on again tries it"; set_mark(true); }
     /* nothing of OpenGL's may be touched any more, not even to delete it: the driver may crash */
     locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop();
 }
