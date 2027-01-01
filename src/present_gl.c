@@ -51,6 +51,7 @@ int glp_init(void)
     u_rect = glGetUniformLocation(prog, "uRect"); u_uv = glGetUniformLocation(prog, "uUV");
     u_view = glGetUniformLocation(prog, "uView"); u_mode = glGetUniformLocation(prog, "uMode");
     u_color = glGetUniformLocation(prog, "uColor"); u_tex = glGetUniformLocation(prog, "uTex");
+    cpu_tex = 0;
     /* font atlas */
     int gw = 9, gh = 16;
     u8 *px = calloc(95 * gw * gh, 1);
@@ -67,21 +68,28 @@ int glp_init(void)
     return glGetError() == GL_NO_ERROR;
 }
 
-void glp_begin(int w, int h)
+/* go on, after something else has drawn */
+void glp_resume(void)
 {
-    view_w = w; view_h = h;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, w, h);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(prog);
     glBindVertexArray(vao);
-    glUniform4f(glGetUniformLocation(prog, "uView"), (float)w, (float)h, 0, 0);
+    glUniform4f(glGetUniformLocation(prog, "uView"), (float)view_w, (float)view_h, 0, 0);
     { GLint l = u_view; (void)l; }
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(u_tex, 0);
+}
+
+/* fbo: where to, 0 = the window */
+void glp_begin(unsigned fbo, int w, int h)
+{
+    view_w = w; view_h = h;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, w, h);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glp_resume();
 }
 
 static void quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1)

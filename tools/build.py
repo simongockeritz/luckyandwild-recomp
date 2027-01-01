@@ -53,7 +53,7 @@ NAMCOC68 = {'c68.bin': (0xca64550a, 0x8000)}
 
 SOURCES_C = ['src/state.c', 'src/machine.c', 'src/rom.c', 'src/cpu68k_interp.c', 'src/cpu68k_recomp.c', 'src/m6809.c',
              'src/sound.c', 'src/mcu.c', 'src/video.c', 'src/wide.c', 'src/input.c', 'src/devices.c', 'src/main.c',
-             'src/gpu_render.c', 'src/gl_api.c', 'src/present_gl.c', 'src/shader.c', 'src/rawgun_win.c',
+             'src/gpu_render.c', 'src/gl_api.c', 'src/present_gl.c', 'src/shader.c', 'src/hdr.c', 'src/rawgun_win.c',
              'third_party/musashi/m68kcpu.c', 'third_party/musashi/m68kops.c', 'third_party/musashi/m68kdasm.c',
              'third_party/musashi/softfloat/softfloat.c',
              'third_party/miniz/miniz.c', 'third_party/miniz/miniz_tdef.c', 'third_party/miniz/miniz_tinfl.c',

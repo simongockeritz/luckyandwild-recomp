@@ -1,0 +1,478 @@
+/* HDR: bright things get brighter than white.
+ *
+ * OpenGL cannot show HDR on Windows.  So OpenGL draws the picture into a texture that it shares with Direct3D 11
+ * (WGL_NV_DX_interop2), Direct3D turns it into HDR10 (BT.2020, PQ, 10 bits), and DXGI shows it.  That needs a window in which
+ * OpenGL has never drawn: a child window, as large as the game's own.  It lets the mouse through and never has the focus, so the
+ * light guns, mouse, keys, Alt+Enter and all the rest go on with the game's window.  OpenGL stays there too, unseen.
+ *
+ * Why HDR10 and not 16-bit floating point, which DXGI can show as well: Windows put those pictures through its compositor on one
+ * of four screens, and then G-Sync does not work and every picture comes 16 ms later.
+ *
+ * The shared texture has 16-bit floating point numbers: (nits / paper white) ^ (1 / 2.2), in the colours of sRGB.  So 0 to 1 is what
+ * it is in SDR, menu and text can be drawn and blended as ever, and only the game's picture has more than 1.  With P3 colours
+ * there are numbers below 0.  It always begins with the bottom line, as OpenGL likes it.
+ *
+ * The libraries of Windows are loaded when HDR is wanted for the first time.  If something does not work, or stops working, there is a
+ * reason in hdr_problem() and the game goes on without HDR.  hdr_update looks again twice a second.
+ */
+#include "lw.h"
+#include "gl_api.h"
+#include "hdr.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+static char problem[160];
+static int state;
+int hdr_state(void) { return state; }
+const char *hdr_problem(void) { return problem; }
+
+#ifdef _WIN32
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <dxgi1_6.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+
+static void *(*getproc)(const char *name);
+
+#define RELEASE(type, p) do { if (p) { type##_Release(p); p = NULL; } } while (0)
+
+static bool fail(const char *fmt, ...)
+{
+    va_list ap; va_start(ap, fmt); vsnprintf(problem, sizeof problem, fmt, ap); va_end(ap);
+    return false;
+}
+static bool failed(const char *what, HRESULT hr) { return fail("HDR does not work: %s (error %08lx)", what, (unsigned long)hr); }
+
+/* ---- Windows' libraries ---- */
+static HRESULT (WINAPI *create_factory)(REFIID, void **);
+static PFN_D3D11_CREATE_DEVICE create_device;
+static pD3DCompile compile;
+
+static void *from_windows(const char *dll, const char *name)
+{
+    HMODULE m = LoadLibraryExA(dll, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return m ? (void *)GetProcAddress(m, name) : NULL;
+}
+static bool open_libraries(void)
+{
+    if (compile) return true;
+    create_factory = (HRESULT (WINAPI *)(REFIID, void **))from_windows("dxgi.dll", "CreateDXGIFactory1");
+    create_device = (PFN_D3D11_CREATE_DEVICE)from_windows("d3d11.dll", "D3D11CreateDevice");
+    if (create_factory && create_device) compile = (pD3DCompile)from_windows("d3dcompiler_47.dll", "D3DCompile");
+    return compile || fail("HDR needs Windows 10 or 11");
+}
+
+/* ---- the screen ---- */
+static enum { NOT_SEEN, HAS_HDR, HAS_IT_OFF, HAS_NONE } screen;
+static float screen_peak;
+int hdr_screen_peak(void) { return (int)(screen_peak + 0.5f); }
+
+/* does it have HDR at all?  Only Windows' display settings know, while it is off */
+static bool could_have_hdr(const wchar_t *device)
+{
+    DISPLAYCONFIG_PATH_INFO path[64]; DISPLAYCONFIG_MODE_INFO mode[128]; UINT32 paths = 64, modes = 128;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path, &modes, mode, NULL) != ERROR_SUCCESS) return false;
+    for (UINT32 i = 0; i < paths; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME name = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof name, path[i].sourceInfo.adapterId, path[i].sourceInfo.id } };
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || wcscmp(name.viewGdiDeviceName, device)) continue;
+        /* the second one is for Windows 11 24H2 and later.  There the first one also says yes for a screen that only has more colours */
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 now = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof now, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO old = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof old, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
+        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS ? now.highDynamicRangeSupported : DisplayConfigGetDeviceInfo(&old.header) == ERROR_SUCCESS && old.advancedColorSupported) return true;
+    }
+    return false;
+}
+
+/* Looks at the screen anew: a factory only knows what was there when it was made.  This takes a quarter of a millisecond.
+   adapter: the graphics card it is connected to */
+static bool look_at_screen(HMONITOR monitor, IDXGIAdapter1 **adapter)
+{
+    IDXGIFactory1 *f; HRESULT hr = create_factory(&IID_IDXGIFactory1, (void **)&f);
+    if (FAILED(hr)) return failed("DXGI does not start", hr);
+    bool found = false; IDXGIAdapter1 *a; IDXGIOutput *o;
+    for (UINT i = 0; !found && IDXGIFactory1_EnumAdapters1(f, i, &a) == S_OK; i++) {
+        for (UINT k = 0; !found && IDXGIAdapter1_EnumOutputs(a, k, &o) == S_OK; k++) {
+            DXGI_OUTPUT_DESC1 d; IDXGIOutput6 *o6 = NULL;
+            if (SUCCEEDED(IDXGIOutput_QueryInterface(o, &IID_IDXGIOutput6, (void **)&o6)) && SUCCEEDED(IDXGIOutput6_GetDesc1(o6, &d)) && d.Monitor == monitor) {
+                found = true; screen_peak = d.MaxLuminance;
+                screen = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? HAS_HDR : could_have_hdr(d.DeviceName) ? HAS_IT_OFF : HAS_NONE;
+                if (adapter) { *adapter = a; IDXGIAdapter1_AddRef(a); }
+            }
+            RELEASE(IDXGIOutput6, o6); IDXGIOutput_Release(o);
+        }
+        IDXGIAdapter1_Release(a);
+    }
+    IDXGIFactory1_Release(f);
+    return found || fail("HDR does not work: Windows does not know this screen");
+}
+
+/* ---- what both share ---- */
+static HANDLE (WINAPI *share_open)(void *device);
+static BOOL (WINAPI *share_close)(HANDLE share);
+static HANDLE (WINAPI *share_add)(HANDLE share, void *object, GLuint name, GLenum type, GLenum access);
+static BOOL (WINAPI *share_remove)(HANDLE share, HANDLE object);
+static BOOL (WINAPI *share_lock)(HANDLE share, GLint n, HANDLE *objects);
+static BOOL (WINAPI *share_unlock)(HANDLE share, GLint n, HANDLE *objects);
+
+static HWND cover;                      /* the child window */
+static bool running, covering, broken;  /* covering: it can be seen.  broken: to be ended in the next turn */
+static ID3D11Device *device; static ID3D11DeviceContext *context;
+static IDXGISwapChain3 *chain; static HANDLE chain_free; static int waiting; static bool tearing;     /* waiting: pictures that the screen has not taken yet */
+static ID3D11RenderTargetView *back;
+static ID3D11VertexShader *d3d_vs; static ID3D11PixelShader *d3d_ps; static ID3D11Buffer *d3d_numbers;
+static ID3D11Texture2D *shared; static ID3D11ShaderResourceView *shared_view;
+static HANDLE share, share_tex; static bool locked;     /* locked: OpenGL may use it, Direct3D may not */
+static GLuint gl_tex, gl_fbo; static int width, height;
+
+#define CHAIN_FLAGS (DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))
+
+static const char *d3d_src =
+"Texture2D<float4> picture : register(t0);\n"
+"cbuffer numbers : register(b0) { float white; int lines; float2 unused; };\n"
+"float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3.0 : -1.0, i == 2 ? -3.0 : 1.0, 0.0, 1.0); }\n"
+"static const float3x3 to2020 = { 0.6274039, 0.3292830, 0.0433131, 0.0690973, 0.9195404, 0.0113623, 0.0163914, 0.0880133, 0.8955953 };\n"
+"float4 ps(float4 pos : SV_Position) : SV_Target {\n"
+"  int2 at = int2(pos.xy); float3 c = picture.Load(int3(at.x, lines - 1 - at.y, 0)).rgb;\n"
+"  if (!any(c)) return float4(0.0, 0.0, 0.0, 1.0);\n"
+"  float3 y = pow(saturate(mul(to2020, sign(c) * pow(abs(c), 2.2)) * (white / 10000.0)), 0.1593017578125);\n"
+"  float3 pq = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);\n"
+"  float noise = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715)))) - 0.5;\n"     /* hides the steps of 10 bits */
+"  return float4(pq + noise / 1023.0, 1.0);\n"
+"}\n";
+
+static ID3DBlob *compiled(const char *entry, const char *target)
+{
+    ID3DBlob *code = NULL, *errors = NULL;
+    HRESULT hr = compile(d3d_src, strlen(d3d_src), NULL, NULL, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+    if (errors) ID3D10Blob_Release(errors);
+    return FAILED(hr) ? failed("its Direct3D shader cannot be built", hr), NULL : code;
+}
+
+static bool make_shaders(void)
+{
+    ID3DBlob *v = compiled("vs", "vs_5_0"), *p = v ? compiled("ps", "ps_5_0") : NULL; HRESULT hr = E_FAIL;
+    if (p) {
+        D3D11_BUFFER_DESC d = { .ByteWidth = 16, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_CONSTANT_BUFFER };
+        hr = ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(v), ID3D10Blob_GetBufferSize(v), NULL, &d3d_vs);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreatePixelShader(device, ID3D10Blob_GetBufferPointer(p), ID3D10Blob_GetBufferSize(p), NULL, &d3d_ps);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateBuffer(device, &d, NULL, &d3d_numbers);
+        if (FAILED(hr)) failed("its Direct3D shader cannot be loaded", hr);
+        ID3D10Blob_Release(p);
+    }
+    if (v) ID3D10Blob_Release(v);
+    return SUCCEEDED(hr);
+}
+
+static void free_pictures(void)
+{
+    if (locked) { share_unlock(share, 1, &share_tex); locked = false; }
+    if (share_tex) { share_remove(share, share_tex); share_tex = NULL; }
+    if (gl_tex) { glDeleteTextures(1, &gl_tex); gl_tex = 0; }
+    RELEASE(ID3D11ShaderResourceView, shared_view); RELEASE(ID3D11Texture2D, shared); RELEASE(ID3D11RenderTargetView, back);
+    if (context) { ID3D11DeviceContext_ClearState(context); ID3D11DeviceContext_Flush(context); }      /* only now are they really gone */
+}
+
+/* the shared texture and the view of the swap chain, at the size of the window.  The swap chain's own pictures are never shared with
+   OpenGL: that is known to crash NVIDIA's driver after a change of the size */
+static bool make_pictures(int w, int h)
+{
+    ID3D11Texture2D *b; HRESULT hr = IDXGISwapChain3_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&b);
+    if (SUCCEEDED(hr)) { hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)b, NULL, &back); ID3D11Texture2D_Release(b); }
+    D3D11_TEXTURE2D_DESC d = { .Width = (UINT)w, .Height = (UINT)h, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R16G16B16A16_FLOAT, .SampleDesc = { 1, 0 },
+                               .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE };
+    if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(device, &d, NULL, &shared);
+    if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)shared, NULL, &shared_view);
+    if (FAILED(hr)) return failed("no memory for the picture", hr);
+    glGenTextures(1, &gl_tex);
+    share_tex = share_add(share, shared, gl_tex, GL_TEXTURE_2D, 2 /* WGL_ACCESS_WRITE_DISCARD_NV */);
+    if (!share_tex || !share_lock(share, 1, &share_tex)) return failed("OpenGL and Direct3D cannot share the picture", GetLastError());
+    locked = true;
+    if (!gl_fbo) glGenFramebuffers(1, &gl_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, gl_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl_tex, 0);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER); glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE) return failed("OpenGL cannot draw into the shared picture", status);
+    width = w; height = h;
+    return true;
+}
+
+static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_NCHITTEST: return HTTRANSPARENT;        /* the mouse is for the window below */
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: ValidateRect(w, NULL); return 0;
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+static void stop(void)
+{
+    free_pictures();
+    if (gl_fbo) { glDeleteFramebuffers(1, &gl_fbo); gl_fbo = 0; }
+    if (share) { share_close(share); share = NULL; }
+    RELEASE(ID3D11Buffer, d3d_numbers); RELEASE(ID3D11PixelShader, d3d_ps); RELEASE(ID3D11VertexShader, d3d_vs);
+    if (chain_free) { CloseHandle(chain_free); chain_free = NULL; }
+    RELEASE(IDXGISwapChain3, chain);
+    if (context) ID3D11DeviceContext_Flush(context);
+    RELEASE(ID3D11DeviceContext, context); RELEASE(ID3D11Device, device);
+    if (cover) { DestroyWindow(cover); cover = NULL; }
+    running = covering = broken = false;
+}
+
+static bool start(HWND window, IDXGIAdapter1 *adapter)
+{
+    HRESULT hr; RECT r; GetClientRect(window, &r);
+    if (r.right < 1 || r.bottom < 1) return fail("the window is minimised");
+    share_open = (HANDLE (WINAPI *)(void *))getproc("wglDXOpenDeviceNV"); share_close = (BOOL (WINAPI *)(HANDLE))getproc("wglDXCloseDeviceNV");
+    share_add = (HANDLE (WINAPI *)(HANDLE, void *, GLuint, GLenum, GLenum))getproc("wglDXRegisterObjectNV");
+    share_remove = (BOOL (WINAPI *)(HANDLE, HANDLE))getproc("wglDXUnregisterObjectNV");
+    share_lock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXLockObjectsNV"); share_unlock = (BOOL (WINAPI *)(HANDLE, GLint, HANDLE *))getproc("wglDXUnlockObjectsNV");
+    if (!share_open || !share_close || !share_add || !share_remove || !share_lock || !share_unlock) return fail("HDR does not work with this graphics driver");
+
+    if (FAILED(hr = create_device((IDXGIAdapter *)adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context))) return failed("Direct3D does not start", hr);
+    if (!(share = share_open(device))) return failed("OpenGL and Direct3D do not work together", GetLastError());
+    if (!make_shaders()) return false;
+
+    static ATOM class; WNDCLASSW c = { .lpfnWndProc = cover_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"LuckyWildHDR" };
+    if (!class) class = RegisterClassW(&c);
+    /* it is shown with the first picture */
+    cover = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"LuckyWildHDR", L"", WS_CHILD, 0, 0, r.right, r.bottom, window, NULL, c.hInstance, NULL);
+    if (!cover) return failed("no window for the picture", GetLastError());
+
+    IDXGIFactory2 *f; IDXGIFactory5 *f5; BOOL yes = FALSE; IDXGISwapChain1 *first = NULL;
+    if (FAILED(hr = IDXGIAdapter1_GetParent(adapter, &IID_IDXGIFactory2, (void **)&f))) return failed("DXGI is too old", hr);
+    if (SUCCEEDED(IDXGIFactory2_QueryInterface(f, &IID_IDXGIFactory5, (void **)&f5))) { IDXGIFactory5_CheckFeatureSupport(f5, DXGI_FEATURE_PRESENT_ALLOW_TEARING, &yes, sizeof yes); IDXGIFactory5_Release(f5); }
+    tearing = yes;
+    DXGI_SWAP_CHAIN_DESC1 d = { .Width = (UINT)r.right, .Height = (UINT)r.bottom, .Format = DXGI_FORMAT_R10G10B10A2_UNORM, .SampleDesc = { 1, 0 }, .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                .BufferCount = 3, .Scaling = DXGI_SCALING_NONE, .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD, .AlphaMode = DXGI_ALPHA_MODE_IGNORE, .Flags = CHAIN_FLAGS };
+    hr = IDXGIFactory2_CreateSwapChainForHwnd(f, (IUnknown *)device, cover, &d, NULL, NULL, &first);
+    if (SUCCEEDED(hr)) { hr = IDXGISwapChain1_QueryInterface(first, &IID_IDXGISwapChain3, (void **)&chain); IDXGISwapChain1_Release(first); }
+    IDXGIFactory2_MakeWindowAssociation(f, cover, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+    IDXGIFactory2_Release(f);
+    if (FAILED(hr)) return failed("DXGI cannot show a picture", hr);
+    if (FAILED(hr = IDXGISwapChain3_SetColorSpace1(chain, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020))) return failed("the screen does not take HDR10", hr);
+    /* No picture waits behind another one.  The first wait is for none: without it, hdr_show would always be one picture behind */
+    IDXGISwapChain3_SetMaximumFrameLatency(chain, 1); chain_free = IDXGISwapChain3_GetFrameLatencyWaitableObject(chain);
+    WaitForSingleObjectEx(chain_free, 100, FALSE); waiting = 0;
+    return make_pictures(r.right, r.bottom);
+}
+
+static void look_init(void);
+void hdr_init(void *(*gp)(const char *name)) { getproc = gp; look_init(); }
+
+bool hdr_update(void *window, bool want)
+{
+    static ULONGLONG look_again, try_again, since; static unsigned tries; static HMONITOR on; static bool closed;
+    ULONGLONG now = GetTickCount64();
+    if (!want) { running = false; closed = true; state = HDR_FINE; problem[0] = 0; return false; }
+    if (closed) { closed = false; look_again = try_again = 0; tries = 0; }
+    if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
+        broken = running = false; state = HDR_ERROR;
+        tries = now - since > 10000 ? 0 : tries + 1; look_again = try_again = now + (500u << (tries < 6 ? tries : 6));
+    }
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    if (monitor == on && now < look_again) return running;
+    if (monitor != on) { on = monitor; try_again = 0; tries = 0; }
+    look_again = now + 500; state = HDR_ERROR;
+    if (!getproc) return fail("HDR needs OpenGL 3.3");
+    if (!open_libraries()) return false;
+
+    IDXGIAdapter1 *adapter = NULL; int was = screen;
+    if (!look_at_screen(monitor, running ? NULL : &adapter)) screen = NOT_SEEN;
+    if ((int)screen != was) { try_again = 0; tries = 0; }
+    if (screen != HAS_HDR) {
+        running = false;
+        if (screen == HAS_IT_OFF) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows.  Windows + Alt + B turns it on"); }
+        if (screen == HAS_NONE) { state = HDR_NO_SCREEN; fail("This screen has no HDR"); }
+    } else if (running) state = HDR_FINE;
+    else if (now >= try_again && !IsIconic(window)) {
+        stop();
+        if (start(window, adapter)) { running = true; since = now; state = HDR_FINE; problem[0] = 0; }
+        /* trying costs a picture or two, so not too often if it does not help */
+        else { stop(); try_again = now + (500u << (tries < 6 ? tries : 6)); tries++; }
+    }
+    RELEASE(IDXGIAdapter1, adapter);
+    return running;
+}
+
+/* ---- the picture ---- */
+unsigned hdr_begin(int w, int h)
+{
+    if (!running || broken) return 0;
+    if (w < 1 || h < 1) { w = width; h = height; }      /* minimised */
+    if (w != width || h != height) {
+        free_pictures();
+        SetWindowPos(cover, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER);
+        HRESULT hr = IDXGISwapChain3_ResizeBuffers(chain, 0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, CHAIN_FLAGS);
+        if (FAILED(hr) ? !failed("the picture's size cannot be changed", hr) : !make_pictures(w, h)) { broken = true; return 0; }
+    }
+    if (!locked) { broken = true; return 0; }
+    return gl_fbo;
+}
+
+bool hdr_show(const hdr_settings *s, bool vsync)
+{
+    if (!running || broken || !locked) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    BOOL ok = share_unlock(share, 1, &share_tex); locked = false;
+    if (!ok) { failed("OpenGL does not hand over the picture", GetLastError()); broken = true; return false; }
+    struct { float white; int lines; float unused[2]; } n = { (float)(s->paper < s->peak ? s->paper : s->peak), height, { 0, 0 } };
+    D3D11_VIEWPORT v = { 0, 0, (float)width, (float)height, 0, 1 }; ID3D11ShaderResourceView *none = NULL;
+    ID3D11DeviceContext_UpdateSubresource(context, (ID3D11Resource *)d3d_numbers, 0, NULL, &n, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &back, NULL); ID3D11DeviceContext_RSSetViewports(context, 1, &v);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(context, d3d_vs, NULL, 0); ID3D11DeviceContext_PSSetShader(context, d3d_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(context, 0, 1, &d3d_numbers); ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &shared_view);
+    ID3D11DeviceContext_Draw(context, 3, 0);
+    ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &none);
+    HRESULT hr = IDXGISwapChain3_Present(chain, vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (FAILED(hr)) { failed("the picture cannot be shown", hr); broken = true; return false; }
+    bool first = !covering;
+    if (first) { ShowWindow(cover, SW_SHOWNA); covering = true; }
+    /* Until the screen has taken it.  Then the game looks at mouse and keys for the next one, so they are as new as can be.  If nothing
+       takes it, as with a screen that is off, the game goes on at about its own speed */
+    for (waiting++; waiting && WaitForSingleObjectEx(chain_free, waiting > 1 ? 16 : 100, FALSE) == WAIT_OBJECT_0; ) waiting--;
+    /* this takes a quarter of a millisecond, and now there is time for it */
+    locked = share_lock(share, 1, &share_tex) != 0;
+    if (!locked) { failed("OpenGL does not get the picture back", GetLastError()); broken = true; }
+    return first;
+}
+
+void hdr_swapped(void) { if (cover && !running) stop(); }
+void hdr_close(void) { stop(); }
+
+/* ---- the look ---- */
+static const char *vs_src =
+"#version 330 core\n"
+"uniform vec4 uRect, uView;\n"
+"out vec2 vUV;\n"
+"const vec2 c[4] = vec2[4](vec2(0.0,0.0), vec2(1.0,0.0), vec2(0.0,1.0), vec2(1.0,1.0));\n"
+"void main() {\n"
+"  vec2 p = uRect.xy + c[gl_VertexID] * uRect.zw; vUV = c[gl_VertexID];\n"
+"  gl_Position = vec4(p.x / uView.x * 2.0 - 1.0, 1.0 - p.y / uView.y * 2.0, 0.0, 1.0);\n"
+"}\n";
+
+/* How bright the game's own picture is on average.  At every hit the game makes the whole screen white for one picture, and that must
+   not become brighter than white.  Other pictures have at most 0.65, these at least 0.92.  First every line by itself, then all */
+static const char *lines_src =
+"#version 330 core\n"
+"uniform sampler2D tex; uniform int cols, scale;\n"
+"out vec4 frag;\n"
+"void main() {\n"
+"  float sum = 0.0; int y = int(gl_FragCoord.x) * scale + scale / 2;\n"
+"  for (int x = 0; x < cols; x++) sum += dot(pow(texelFetch(tex, ivec2(x * scale + scale / 2, y), 0).rgb, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));\n"
+"  frag = vec4(sum / float(cols));\n"
+"}\n";
+static const char *mean_src =
+"#version 330 core\n"
+"uniform sampler2D tex; uniform int cols;\n"
+"out vec4 frag;\n"
+"void main() { float sum = 0.0; for (int x = 0; x < cols; x++) sum += texelFetch(tex, ivec2(x, 0), 0).r; frag = vec4(sum / float(cols)); }\n";
+
+/* P, W: peak and paper white in nits.  c: the colour in linear light, Y: how bright it is, f: how much brighter it gets */
+static const char *look_src =
+"#version 330 core\n"
+"in vec2 vUV; out vec4 frag;\n"
+"uniform sampler2D tex, mean; uniform vec4 uNits; uniform int strong, p3;\n"       /* uNits: P, W, gamma */
+"void main() {\n"
+"  float P = uNits.x, W = uNits.y, f; vec3 c = texture(tex, vUV).rgb;\n"
+"  c = pow(mix(vec3(0.0), min(c, 1.0), greaterThan(c, vec3(0.0))), vec3(uNits.z));\n"       /* a shader may leave its range, and then there is also what is not a number */
+"  float Y = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+"  if (strong != 0) {\n"
+"    W = min(W, P / 1.5);\n"
+"    float R = P / W, e = R / (R - 1.0), o = 1.0 - 0.5 * e / (e - 0.5);\n"
+"    f = Y <= 0.5 ? 1.0 / (1.0 - Y) : (o + Y * e / (e - Y)) / Y;\n"
+"  } else {\n"
+"    float s = clamp((Y - 0.35) / 0.65, 0.0, 1.0);\n"
+"    f = 1.0 + ((W + 0.35 * (P - W)) / W - 1.0) * s * s;\n"
+"  }\n"
+"  f = mix(f, 1.0, clamp((texelFetch(mean, ivec2(0), 0).r - 0.70) / 0.20, 0.0, 1.0));\n"
+"  vec3 n = c * f * W; float top = max(n.r, max(n.g, n.b));\n"
+"  if (top > P) n *= P / top;\n"
+"  if (p3 != 0) n = mat3(1.2249402, -0.0420570, -0.0196376, -0.2249402, 1.0420570, -0.0786360, 0.0, 0.0, 1.0982736) * n;\n"
+"  n /= min(uNits.y, P);\n"        /* to 1 for the white of menu and text */
+"  frag = vec4(sign(n) * pow(abs(n), vec3(1.0 / 2.2)), 1.0);\n"
+"}\n";
+
+#define GL_R32F 0x822E
+static GLuint p_lines, p_mean, p_look, vao, mean_fbo, lines_tex, mean_tex;
+static void look_init(void) { p_look = 0; }         /* OpenGL is new: make them again */
+
+static GLuint program(const char *fs)
+{
+    GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram();
+    glShaderSource(v, 1, &vs_src, NULL); glCompileShader(v); glShaderSource(f, 1, &fs, NULL); glCompileShader(f);
+    glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p);
+    return p;
+}
+
+static void filter(GLuint tex, GLint how)
+{
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, how); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, how);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+static GLuint small_texture(int w)
+{
+    GLuint t; glGenTextures(1, &t); filter(t, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, w, 1, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+    return t;
+}
+
+/* draws program p into a part of a framebuffer of this size */
+static void draw(GLuint p, GLuint fbo, int fw, int fh, int x, int y, int w, int h)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, fw, fh);
+    glUniform4f(glGetUniformLocation(p, "uView"), (float)fw, (float)fh, 0, 0); glUniform4f(glGetUniformLocation(p, "uRect"), (float)x, (float)y, (float)w, (float)h);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+/* from: a texture of cols columns.  One number for each of its lines, or for all */
+static void average(GLuint p, GLuint from, GLuint to, int cols, int scale, int n)
+{
+    glUseProgram(p); glBindTexture(GL_TEXTURE_2D, from);
+    glUniform1i(glGetUniformLocation(p, "tex"), 0); glUniform1i(glGetUniformLocation(p, "cols"), cols); glUniform1i(glGetUniformLocation(p, "scale"), scale);
+    glBindFramebuffer(GL_FRAMEBUFFER, mean_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+    draw(p, mean_fbo, n, 1, 0, 0, n, 1);
+}
+
+void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int scale, int x, int y, int w, int h, bool smooth)
+{
+    glActiveTexture(GL_TEXTURE0); glDisable(GL_BLEND);
+    if (!p_look) {
+        p_lines = program(lines_src); p_mean = program(mean_src); p_look = program(look_src);
+        glGenVertexArrays(1, &vao); glGenFramebuffers(1, &mean_fbo); lines_tex = small_texture(LW_VIS_H); mean_tex = small_texture(1);
+    }
+    glBindVertexArray(vao);
+    filter(own, GL_NEAREST);
+    average(p_lines, own, lines_tex, cols, scale, LW_VIS_H);
+    average(p_mean, lines_tex, mean_tex, LW_VIS_H, 1, 1);
+    glActiveTexture(GL_TEXTURE0 + 1); glBindTexture(GL_TEXTURE_2D, mean_tex); glActiveTexture(GL_TEXTURE0);
+    filter(tex, smooth ? GL_LINEAR : GL_NEAREST);
+    glUseProgram(p_look); glUniform1i(glGetUniformLocation(p_look, "tex"), 0); glUniform1i(glGetUniformLocation(p_look, "mean"), 1);
+    glUniform4f(glGetUniformLocation(p_look, "uNits"), (float)s->peak, (float)s->paper, (float)s->gamma, 0);
+    glUniform1i(glGetUniformLocation(p_look, "strong"), s->look == HDR_STRONG); glUniform1i(glGetUniformLocation(p_look, "p3"), s->wide);
+    draw(p_look, gl_fbo, width, height, x, y, w, h);
+}
+
+#else
+int hdr_screen_peak(void) { return 0; }
+void hdr_init(void *(*getproc)(const char *name)) { (void)getproc; }
+bool hdr_update(void *window, bool want)
+{
+    (void)window; state = want ? HDR_ERROR : HDR_FINE; snprintf(problem, sizeof problem, "%s", want ? "HDR is only there on Windows" : "");
+    return false;
+}
+unsigned hdr_begin(int w, int h) { (void)w; (void)h; return 0; }
+void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int cols, int scale, int x, int y, int w, int h, bool smooth)
+{
+    (void)s; (void)tex; (void)own; (void)cols; (void)scale; (void)x; (void)y; (void)w; (void)h; (void)smooth;
+}
+bool hdr_show(const hdr_settings *s, bool vsync) { (void)s; (void)vsync; return false; }
+void hdr_swapped(void) {}
+void hdr_close(void) {}
+#endif

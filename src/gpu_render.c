@@ -178,7 +178,7 @@ static GLuint compile(GLenum type, const char *src)
 
 int lw_gpu_init(const lw_roms *r)
 {
-    gpu_err[0] = 0;
+    gpu_err[0] = 0; out_tex = 0;
     GLuint vs = compile(GL_VERTEX_SHADER, vs_src), fs = compile(GL_FRAGMENT_SHADER, fs_src);
     if (!vs || !fs) return 0;
     prog = glCreateProgram();

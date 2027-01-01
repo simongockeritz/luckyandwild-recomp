@@ -26,8 +26,11 @@ const char *shd_problem(void);
 
 /* Draws the game's picture (texture, size: 224 lines, or 224 * SHD_HD_SCALE for HD) through the current shader, at the size it
    has on the screen.  Returns a texture of that size, top line first like the game's; 0 if it fails.  Does nothing but return
-   the last one if neither the picture (fresh) nor anything else has changed */
-unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y);
+   the last one if neither the picture (fresh) nor anything else has changed.  hdr: in 16-bit floating point, or bright parts would
+   get visible steps */
+unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y, bool hdr);
+/* OpenGL is about to end, or has ended (gone), with everything in it.  The shader has to be loaded again */
+void shd_lost(bool gone);
 void shd_close(void);
 
 #endif
