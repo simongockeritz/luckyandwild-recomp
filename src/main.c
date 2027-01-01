@@ -1106,13 +1106,14 @@ int main(int argc, char **argv)
            with a shader, and the sound would come out far too long and overflow the queue */
         bool catching_up = false;
         if (lockstep || paced) {
-            static double ema; static int start, slow; double usual = paced ? frame_time : 1.0 / refresh;
+            static double ema; static int start, off; double usual = paced ? frame_time : 1.0 / refresh;
             /* paced: after a late picture the next ones follow without a wait, until that is made up for */
             catching_up = paced && frame_interval_est < frame_time * 1.01 && dt > frame_time * 1.5 && dt < frame_time * 4;
             if (!ema) ema = usual;
-            slow = dt > ema * 1.08 ? slow + 1 : 0;              /* many in a row: this PC is too slow */
+            /* eight in a row that take longer, or less long, are more than a single slow picture: then follow quickly, up and down */
+            off = dt > ema * 1.08 ? (off > 0 ? off + 1 : 1) : dt < ema * 0.92 ? (off < 0 ? off - 1 : -1) : 0;
             if (start < 30) start++;
-            else if (dt > (paced ? 0 : 0.005) && dt < 0.05) ema += (dt - ema) * (slow < 8 ? 0.02 : 0.2);
+            else if (dt > (paced ? 0 : 0.005) && dt < 0.05) ema += (dt - ema) * (off > -8 && off < 8 ? 0.02 : 0.2);
             frame_interval_est = paced && ema < usual * 1.001 ? usual : ema;
         } else frame_interval_est = 1.0 / LW_FPS;
         audio_push(catching_up);
