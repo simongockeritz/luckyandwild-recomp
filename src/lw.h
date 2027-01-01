@@ -17,6 +17,7 @@ typedef uint64_t u64; typedef int64_t s64;
 #define LW_LINES_PER_FRAME 264
 #define LW_VIS_W 288
 #define LW_VIS_H 224
+#define LW_WIDE 48         /* extra native columns on each side at 16:9 (288 at 4:3 = 384 at 16:9) */
 #define LW_M68K_CYCLES_PER_LINE 768   /* 12.288 MHz / (6.144 MHz / 384) */
 #define LW_M6809_CYCLES_PER_LINE 128  /* 2.048 MHz */
 #define LW_MCU_CYCLES_PER_LINE 128    /* M37450 at 8.192 MHz / 4 internal */
@@ -162,9 +163,26 @@ void lw_mcu_reset(lw_machine *m);
 void lw_mcu_run_line(lw_machine *m);
 void lw_mcu_vblank_irq(lw_machine *m);
 
+/* wide.c: 16:9 */
+#define LW_WIDE_BUILD 0x3ca2                                 /* sub program: the routine that builds the list of sprites */
+extern bool lw_wide_on;                                      /* this frame is a driving scene at 16:9 */
+void lw_wide_frame(const lw_machine *m);
+void lw_wide_art(lw_roms *r);                                /* once, when the ROMs are loaded */
+void lw_wide_reset(bool machine_reset);                      /* the next picture does not follow from the last one */
+void lw_wide_rehearse(lw_machine *m);                        /* the sub CPU is about to run LW_WIDE_BUILD */
+u16  lw_wide_read(u32 a);                                    /* memory of the rehearsal */
+void lw_wide_write(u32 a, u16 data, u16 mask);
+void lw_wide_built(void);                                    /* the sub CPU has built the list */
+int  lw_wide_sides(const lw_machine *m, const u16 *ram, const u16 *pos, const u16 **table);      /* sprites for the sides */
+void lw_wide_tilemaps(const lw_machine *m, u16 *out);        /* tilemap RAM for the sides */
+void lw_wide_aim(int player, bool valid, double x);          /* native column, may be outside 0..287 */
+u16  lw_wide_aimed(u32 a, u16 data);                         /* the sub CPU stores a word in its RAM */
+
 /* video.c */
 void lw_video_init(void);
 void lw_video_set_scale(int scale);
+void lw_video_set_wide(int on);                              /* 16:9: LW_WIDE more columns on each side */
+int  lw_video_margin(void);                                  /* extra columns on each side: 0 or LW_WIDE */
 void lw_video_begin_frame(lw_machine *m);
 void lw_video_render_lines(lw_machine *m, int y0, int y1);  /* native lines [y0,y1) */
 void lw_video_vblank(lw_machine *m);                         /* sprite list latch */

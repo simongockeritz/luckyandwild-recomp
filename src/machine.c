@@ -240,6 +240,7 @@ static void write_bus(int cpu, u32 a, u16 data, u16 mask)
             return;
         }
         if (cpu == 1 && a < 0x140000) {
+            if (lw_wide_on) data = lw_wide_aimed(a, data);
             u8 *p = m->ram_slave + (a - 0x100000);
             if (mask & 0xff00) p[0] = data >> 8;
             if (mask & 0x00ff) p[1] = (u8)data;
@@ -276,7 +277,8 @@ static void write_bus(int cpu, u32 a, u16 data, u16 mask)
             else if (off >= 0x14000 / 2 && off < 0x14400 / 2) COMBINE(m->v.spriteram[off - 0x12000 / 2]);
             return;
         }
-        if (a == 0x818000 || a == 0x81a000) return;
+        if (a == 0x818000) { lw_wide_built(); return; }
+        if (a == 0x81a000) return;
         break;
     case 0x9:
         if (a < 0x900008) { COMBINE(m->v.spr_position[(a & 7) >> 1]); return; }
@@ -336,6 +338,7 @@ void lw_machine_reset(lw_machine *m)
     m->slave_reset = true;
     m->sound_reset = true;
     m->scanline = 0;
+    lw_wide_reset(true);
     lw_cpu68k_reset(0);
     lw_cpu68k_reset(1);
     lw_sound_reset(m);
@@ -353,6 +356,7 @@ void lw_run_frame(lw_machine *m)
             irq_set(m, 0, m->intc[0].lv_vbl, true);
             irq_set(m, 1, m->intc[1].lv_vbl, true);
         }
+        if (line == 0) lw_wide_frame(m);
         if (line == 0 && m->video_enabled) lw_video_begin_frame(m);
         if (line == lw_posirq_line(m)) {
             if (m->video_enabled) lw_video_render_lines(m, 0, line + 1);   /* video catches up to this line */

@@ -185,8 +185,9 @@ void glp_game_crt(unsigned tex, int x, int y, int w, int h, int crt)
     glUniform1i(u_mode, 3);
     glUniform1f(u_curve, crt == 2 ? 0.045f : 0.0f);
     /* the phosphor mask needs at least 3 screen pixels per arcade pixel to look right */
-    glUniform1f(u_mask, w >= LW_VIS_W * 3 ? 1.0f : w >= LW_VIS_W * 2 ? 0.5f : 0.0f);
-    glUniform2f(u_src, (float)LW_VIS_W, (float)LW_VIS_H);
+    int src_w = LW_VIS_W + 2 * lw_video_margin();
+    glUniform1f(u_mask, w >= src_w * 3 ? 1.0f : w >= src_w * 2 ? 0.5f : 0.0f);
+    glUniform2f(u_src, (float)src_w, (float)LW_VIS_H);
     glDisable(GL_BLEND);
     quad((float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1);
     glEnable(GL_BLEND);

@@ -48,12 +48,12 @@ int lw_recomp_misses(int cpu, const u32 **list) { *list = miss_list[cpu]; return
 
 int lw_recomp_execute(int cpu, int num_cycles)
 {
-#ifndef LW_RECOMP
-    (void)cpu;
-    return lw_interp_execute(num_cycles);
-#else
-    if (!lw_recomp_enabled) return lw_interp_execute(num_cycles);
-    int (*const *tab)(void) = cpu ? lw_rc_slave_chunks : lw_rc_master_chunks;
+    int (*const *tab)(void) = NULL;
+    bool wide = cpu == 1 && lw_wide_on;        /* 16:9: wide.c wants to know when the list of sprites is built */
+#ifdef LW_RECOMP
+    if (lw_recomp_enabled) tab = cpu ? lw_rc_slave_chunks : lw_rc_master_chunks;
+#endif
+    if (!tab && !wide) return lw_interp_execute(num_cycles);
 
     if (RESET_CYCLES) {
         int rc = RESET_CYCLES;
@@ -67,12 +67,13 @@ int lw_recomp_execute(int cpu, int num_cycles)
     if (!CPU_STOPPED) {
         do {
             uint pc = REG_PC;
-            int (*fn)(void) = pc < 0x40000 ? tab[pc >> 12] : NULL;
+            if (wide && pc == LW_WIDE_BUILD) lw_wide_rehearse(g_lw);
+            int (*fn)(void) = tab && pc < 0x40000 ? tab[pc >> 12] : NULL;
             int before = GET_CYCLES();
             if (fn) fn();
             if (!fn || (REG_PC == pc && GET_CYCLES() == before)) {
                 /* not recompiled: one instruction exactly as m68k_execute does it */
-                note_miss(cpu, pc);
+                if (tab) note_miss(cpu, pc);
                 REG_PPC = REG_PC;
                 REG_IR = m68ki_read_imm_16();
                 m68ki_instruction_jump_table[REG_IR]();
@@ -83,5 +84,4 @@ int lw_recomp_execute(int cpu, int num_cycles)
     } else
         SET_CYCLES(0);
     return m68ki_initial_cycles - GET_CYCLES();
-#endif
 }

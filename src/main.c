@@ -49,7 +49,7 @@ typedef struct {
     int internal_scale;     /* 0 = auto */
     int fullscreen;
     int window_scale;       /* window size multiple of 288x224 (4:3 corrected) */
-    int aspect;             /* 0 = 4:3 arcade monitor, 1 = square pixels, 2 = stretch */
+    int aspect;             /* 0 = 4:3 arcade monitor, 1 = square pixels, 2 = stretch, 3 = 16:9 with more to see at the sides */
     int scanlines;          /* 0..100 % */
     int smooth;             /* linear filtering for the final scale */
     int vsync;
@@ -64,7 +64,7 @@ typedef struct {
     int show_fps;
     int renderer;           /* 0 = GPU (OpenGL), 1 = CPU */
     int game_speed;         /* 0 = match display refresh (smooth), 1 = exact arcade 60.61 Hz */
-    int fps_cap;            /* display rate: 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited */
+    int fps_cap;            /* display rate: 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame */
     int free_play;          /* keep credits topped up automatically */
     int hide_crosshair;     /* don't draw the game's crosshairs (for light guns) */
     int crt;                /* 0 off, 1 CRT flat, 2 CRT curved (OpenGL) */
@@ -78,6 +78,11 @@ static settings_t cfg = {
     .gun_mode = 0, .sinden_border = 0, .show_cursor = 0, .drugs_message = 1, .steer_speed = 3.0,
     .show_fps = 0, .renderer = 0, .game_speed = 0, .fps_cap = 0, .free_play = 0, .hide_crosshair = 0, .crt = 0, .state_slot = 1, .rom_path = ""
 };
+
+/* With G-Sync or FreeSync the display waits for the picture, so showing each game frame once, at the game's own
+   rate, keeps every frame up equally long.  VSync stays on: it costs nothing below the display's top rate. */
+#define CAP_GAME_RATE 5
+static int want_vsync(void) { return cfg.fps_cap == 0 || cfg.fps_cap == CAP_GAME_RATE; }
 
 static char base_dir[1024];
 static void path_in_base(char *out, size_t n, const char *name) { snprintf(out, n, "%s%s", base_dir, name); }
@@ -123,10 +128,10 @@ static void save_settings(void)
     fprintf(f, "[video]\n");
     fprintf(f, "; internal_scale: 0 = auto (matches your screen), 1-10 = 288x224 times that\n");
     fprintf(f, "internal_scale=%d\nfullscreen=%d\nwindow_scale=%d\n", cfg.internal_scale, cfg.fullscreen, cfg.window_scale);
-    fprintf(f, "; aspect: 0 = 4:3 like the arcade monitor, 1 = square pixels, 2 = stretch\n");
+    fprintf(f, "; aspect: 0 = 4:3 like the arcade monitor, 1 = square pixels, 2 = stretch, 3 = 16:9 widescreen\n");
     fprintf(f, "aspect=%d\nscanlines=%d\nsmooth=%d\nvsync=%d\nshow_fps=%d\n", cfg.aspect, cfg.scanlines, cfg.smooth, cfg.vsync, cfg.show_fps);
     fprintf(f, "; crt: 0 = off, 1 = CRT (flat), 2 = CRT (curved; light guns aim best with flat)\ncrt=%d\n", cfg.crt);
-    fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited. The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
+    fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame (for G-Sync / FreeSync displays). The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
     fprintf(f, "[audio]\nvolume=%d\nmute_unfocused=%d\npause_unfocused=%d\n", cfg.volume, cfg.mute_unfocused, cfg.pause_unfocused);
     fprintf(f, "[guns]\n; gun_mode: 0 = mouse / one Sinden gun, 1 = two Sinden guns (each gun is its own device)\n");
     fprintf(f, "gun_mode=%d\nsinden_border=%d\nshow_cursor=%d\n; hide_crosshair: 1 = the game draws no crosshairs (aim with the light gun alone)\nhide_crosshair=%d\n", cfg.gun_mode, cfg.sinden_border, cfg.show_cursor, cfg.hide_crosshair);
@@ -323,7 +328,7 @@ static void state_path(char *p, size_t n, int slot, bool tmp)
     path_in_base(p, n, name);
 }
 static bool state_exists(int slot) { char p[1100]; state_path(p, sizeof p, slot, false); FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
-static bool new_frame, step_one;
+static bool new_frame; static int steps;       /* steps: frames to run even if the game is paused */
 static void save_state(void)
 {
     u8 *buf; size_t len;
@@ -354,7 +359,7 @@ static void load_state(void)
     fclose(f);
     if (ok) ok = lw_state_load(&machine, buf, (size_t)n);
     free(buf);
-    if (ok) { ctl.fp_phase = 0; new_frame = true; step_one = true; osd("Loaded state from slot %d", cfg.state_slot); }
+    if (ok) { ctl.fp_phase = 0; new_frame = true; steps = lw_video_margin() ? 2 : 1; osd("Loaded state from slot %d", cfg.state_slot); }
     else osd("Slot %d is from a different version and can't be loaded", cfg.state_slot);
 }
 static void next_slot(int dir)
@@ -381,10 +386,18 @@ static void update_auto_scale(void)
     auto_scale = s;
 }
 
+/* 16:9 or not.  Two frames later the sides are complete, also when the game is paused or the menu is open */
+static void sync_wide(void)
+{
+    if ((lw_video_margin() != 0) == (cfg.aspect == 3)) return;
+    lw_video_set_wide(cfg.aspect == 3); steps = 2;
+}
+
 static void ensure_texture(void)
 {
     int s = effective_scale();
     if (lw_video_scale() != s) lw_video_set_scale(s);
+    sync_wide();
     if (use_gl) return;
     int w, h; lw_video_frame(&w, &h);
     if (tex && w == tex_w && h == tex_h) return;
@@ -462,7 +475,7 @@ static void compute_game_rect(void)
         bx = by = b;
     }
     int aw = w - 2 * bx, ah = h - 2 * by;
-    double ar = cfg.aspect == 0 ? 4.0 / 3.0 : cfg.aspect == 1 ? (double)LW_VIS_W / LW_VIS_H : (double)aw / ah;
+    double ar = cfg.aspect == 0 ? 4.0 / 3.0 : cfg.aspect == 1 ? (double)LW_VIS_W / LW_VIS_H : cfg.aspect == 3 ? 16.0 / 9.0 : (double)aw / ah;
     int gw = aw, gh = (int)(aw / ar + 0.5);
     if (gh > ah) { gh = ah; gw = (int)(ah * ar + 0.5); }
     game_rect.x = (w - gw) / 2; game_rect.y = (h - gh) / 2; game_rect.w = gw; game_rect.h = gh;
@@ -471,7 +484,7 @@ static void compute_game_rect(void)
 static void window_size_for_scale(int s, int *w, int *h)
 {
     *h = LW_VIS_H * s;
-    *w = cfg.aspect == 1 ? LW_VIS_W * s : (*h * 4 + 2) / 3;
+    *w = cfg.aspect == 1 ? LW_VIS_W * s : cfg.aspect == 3 ? (*h * 16 + 8) / 9 : (*h * 4 + 2) / 3;
 }
 
 static void set_fullscreen(int on)
@@ -506,16 +519,16 @@ static void menu_label(int i, char *out, size_t n)
     case M_CORE: snprintf(out, n, "68000 code            %s", !lw_recomp_available() ? "Interpreted (not in this build)" : lw_recomp_enabled ? "Recompiled (native C)" : "Interpreted (Musashi)"); break;
     case M_SPEED: snprintf(out, n, "Game speed            %s", cfg.game_speed ? "Exact arcade (60.61 Hz)" : "Match display (smooth)"); break;
     case M_RES:
-        if (cfg.internal_scale == 0) snprintf(out, n, "Internal resolution   Auto (%dx = %dx%d)", s, LW_VIS_W * s, LW_VIS_H * s);
-        else snprintf(out, n, "Internal resolution   %dx = %dx%d", s, LW_VIS_W * s, LW_VIS_H * s);
+        if (cfg.internal_scale == 0) snprintf(out, n, "Internal resolution   Auto (%dx = %dx%d)", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s);
+        else snprintf(out, n, "Internal resolution   %dx = %dx%d", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s);
         break;
     case M_FULL: snprintf(out, n, "Fullscreen            %s", cfg.fullscreen ? "On (borderless)" : "Off"); break;
     case M_WIN: { int w, h; window_size_for_scale(cfg.window_scale, &w, &h); snprintf(out, n, "Window size           %dx%d", w, h); break; }
-    case M_ASPECT: snprintf(out, n, "Aspect ratio          %s", cfg.aspect == 0 ? "4:3 (arcade monitor)" : cfg.aspect == 1 ? "Square pixels" : "Stretch to fill"); break;
+    case M_ASPECT: snprintf(out, n, "Aspect ratio          %s", cfg.aspect == 0 ? "4:3 (arcade monitor)" : cfg.aspect == 1 ? "Square pixels" : cfg.aspect == 2 ? "Stretch to fill" : "16:9 widescreen"); break;
     case M_SMOOTH: snprintf(out, n, "Final scaling         %s", cfg.smooth ? "Smooth" : "Sharp (nearest)"); break;
     case M_SCAN: snprintf(out, n, "Scanlines             %s%d%%", cfg.scanlines ? "" : "Off ", cfg.scanlines); break;
-    case M_VSYNC: { static const char *c[5] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited" };
-        snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 5]); break; }
+    case M_VSYNC: { static const char *c[6] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited", "Game rate (G-Sync / FreeSync)" };
+        snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 6]); break; }
     case M_CRT: snprintf(out, n, "CRT effect            %s", !use_gl ? "Off (needs OpenGL)" : cfg.crt == 1 ? "On (flat screen)" : cfg.crt == 2 ? "On (curved screen)" : "Off"); break;
     case M_CROSSHAIR: snprintf(out, n, "Crosshairs            %s", cfg.hide_crosshair ? "Hidden (light gun)" : "Shown"); break;
     case M_PADMAP: { char f2[64]; pad_map_describe(PA_FIRE, f2, sizeof f2);
@@ -566,10 +579,10 @@ static void menu_change(int i, int dir)
     case M_RES: cfg.internal_scale += dir; if (cfg.internal_scale < 0) cfg.internal_scale = 10; if (cfg.internal_scale > 10) cfg.internal_scale = 0; break;
     case M_FULL: set_fullscreen(!cfg.fullscreen); break;
     case M_WIN: cfg.window_scale += dir; if (cfg.window_scale < 1) cfg.window_scale = 1; if (cfg.window_scale > 9) cfg.window_scale = 9; if (!cfg.fullscreen) set_fullscreen(0); break;
-    case M_ASPECT: cfg.aspect = (cfg.aspect + 3 + dir) % 3; break;
+    case M_ASPECT: cfg.aspect = (cfg.aspect + 4 + dir) % 4; break;
     case M_SMOOTH: cfg.smooth = !cfg.smooth; break;
     case M_SCAN: cfg.scanlines += dir * 10; if (cfg.scanlines < 0) cfg.scanlines = 100; if (cfg.scanlines > 100) cfg.scanlines = 0; break;
-    case M_VSYNC: cfg.fps_cap = (cfg.fps_cap + 5 + dir) % 5; cfg.vsync = cfg.fps_cap == 0;
+    case M_VSYNC: cfg.fps_cap = (cfg.fps_cap + 6 + dir) % 6; cfg.vsync = want_vsync();
         if (use_gl) SDL_GL_SetSwapInterval(cfg.vsync); else SDL_RenderSetVSync(ren, cfg.vsync); break;
     case M_FPS: cfg.show_fps = !cfg.show_fps; break;
     case M_CRT: cfg.crt = (cfg.crt + 3 + dir) % 3; break;
@@ -686,9 +699,10 @@ static bool window_to_native(int wx, int wy, double *nx, double *ny)
     SDL_GetWindowSize(win, &ww, &wh);
     out_size(&ow, &oh);
     double px = wx * (double)ow / ww, py = wy * (double)oh / wh;
-    *nx = (px - game_rect.x) / game_rect.w * LW_VIS_W;
+    int mg = lw_video_margin();
+    *nx = (px - game_rect.x) / game_rect.w * (LW_VIS_W + 2 * mg) - mg;
     *ny = (py - game_rect.y) / game_rect.h * LW_VIS_H;
-    return *nx >= 0 && *nx < LW_VIS_W && *ny >= 0 && *ny < LW_VIS_H;
+    return *nx >= -mg && *nx < LW_VIS_W + mg && *ny >= 0 && *ny < LW_VIS_H;
 }
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -712,13 +726,14 @@ static void gather_input(double dt)
     ctl.analog_steer_active = ctl.analog_gas_active = ctl.analog_brake_active = false;
 
     int ymin, ymax; lw_gun_screen_range(&ymin, &ymax);
+    int xmin = lw_wide_on ? -LW_WIDE : 0, xmax = LW_VIS_W - 1 - xmin;     /* 16:9: the guns reach the sides too */
 
     /* P1 gun: mouse (a single Sinden in mouse mode moves this cursor too) */
     int mx, my; Uint32 mb = SDL_GetMouseState(&mx, &my);
     double nx, ny;
     bool inside = window_to_native(mx, my, &nx, &ny);
     ctl.gun[0].valid = true;
-    ctl.gun[0].x = clampd(nx, 0, LW_VIS_W - 1);
+    ctl.gun[0].x = clampd(nx, xmin, xmax);
     ctl.gun[0].y = clampd(ny, ymin, ymax);
     ctl.gun[0].trigger = !blocked && (((mb & SDL_BUTTON_LMASK) && (inside || cfg.fullscreen)) || action_down(ks, A_P1_FIRE));
 
@@ -732,7 +747,7 @@ static void gather_input(double dt)
         if (action_down(ks, A_P2_UP)) p2y -= sp;
         if (action_down(ks, A_P2_DOWN)) p2y += sp;
     }
-    p2x = clampd(p2x, 0, LW_VIS_W - 1); p2y = clampd(p2y, ymin, ymax);
+    p2x = clampd(p2x, xmin, xmax); p2y = clampd(p2y, ymin, ymax);
     ctl.gun[1].valid = true; ctl.gun[1].x = p2x; ctl.gun[1].y = p2y;
     ctl.gun[1].trigger = !blocked && action_down(ks, A_P2_FIRE);
 
@@ -750,7 +765,7 @@ static void gather_input(double dt)
                 if (SDL_GetWindowWMInfo(win, &info)) ScreenToClient(info.info.win.window, &pt);
                 double gx, gy;
                 window_to_native(pt.x, pt.y, &gx, &gy);
-                ctl.gun[p].x = clampd(gx, 0, LW_VIS_W - 1);
+                ctl.gun[p].x = clampd(gx, xmin, xmax);
                 ctl.gun[p].y = clampd(gy, ymin, ymax);
                 ctl.gun[p].trigger = !blocked && (trig || (p == 1 && action_down(ks, A_P2_FIRE)));
                 if (p == 0) ctl.gun[0].trigger = ctl.gun[0].trigger || (!blocked && action_down(ks, A_P1_FIRE));
@@ -875,7 +890,7 @@ int main(int argc, char **argv)
         error_box(SDL_GetError()); return 1;
     }
 
-    cfg.vsync = cfg.fps_cap == 0;
+    cfg.vsync = want_vsync();
     char zip[1100], mcu[1100];
     if (!find_roms(zip, sizeof zip, mcu, sizeof mcu)) { SDL_Quit(); return 1; }
     char err[256];
@@ -943,6 +958,7 @@ int main(int argc, char **argv)
     dev_init();
     if (cfg.fullscreen) set_fullscreen(1);
     { SDL_Event ev; while (SDL_PollEvent(&ev)) {} }
+    update_auto_scale(); ensure_texture();      /* the change to fullscreen was among the events just dropped */
 
     SDL_DisplayMode dm; int refresh = 60;
     if (SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(win), &dm) == 0 && dm.refresh_rate) refresh = dm.refresh_rate;
@@ -1017,13 +1033,15 @@ int main(int argc, char **argv)
 
         int frames_to_run = 0;
         bool lockstep = cfg.game_speed == 0 && cfg.fps_cap == 0 && refresh >= 59 && refresh <= 62;
-        if (lockstep) frames_to_run = 1;
+        bool paced = cfg.fps_cap == CAP_GAME_RATE;      /* the wait at the end of this loop keeps the time */
+        if (lockstep || paced) frames_to_run = 1;
         else {
             acc += dt;
             while (acc >= frame_time && frames_to_run < 4) { acc -= frame_time; frames_to_run++; }
             if (acc > frame_time * 4) acc = 0;
         }
-        if (run) step_one = false;
+        sync_wide();
+        if (run) steps = 0;
         if (run) {
             for (int i = 0; i < frames_to_run; i++) {
                 gather_input(frame_time);
@@ -1035,12 +1053,12 @@ int main(int argc, char **argv)
         } else {
             gather_input(dt);
             /* a state loaded while paused: show its picture (one frame, so the
-               screen is drawn from the loaded state) */
-            if (step_one) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); new_frame = true; step_one = false; }
+               screen is drawn from the loaded state).  The same after a change to or from 16:9 */
+            for (; steps > 0; steps--) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); new_frame = true; }
             static Uint32 last_stop; if (SDL_GetTicks() - last_stop > 200) { dev_rumble_stop(); last_stop = SDL_GetTicks(); }
         }
         /* how much real time one emulated frame takes, for the audio rate */
-        if (lockstep) {
+        if (lockstep || paced) {
             static double ema = 0;
             if (dt > 0.005 && dt < 0.05) ema = ema ? ema + (dt - ema) * 0.02 : dt;
             frame_interval_est = ema ? ema : 1.0 / refresh;
@@ -1057,8 +1075,8 @@ int main(int argc, char **argv)
             fps_game += ((run ? frames_to_run : 0) / dt - fps_game) * a;
         }
         /* display frame rate cap */
-        if (cfg.fps_cap >= 1 && cfg.fps_cap <= 3) {
-            static const double caps[4] = { 0, 60.0, 120.0, 144.0 };
+        if ((cfg.fps_cap >= 1 && cfg.fps_cap <= 3) || paced) {
+            static const double caps[6] = { 0, 60.0, 120.0, 144.0, 0, LW_FPS };
             static Uint64 next_present;
             Uint64 interval = (Uint64)(freq / caps[cfg.fps_cap]);
             Uint64 t = SDL_GetPerformanceCounter();

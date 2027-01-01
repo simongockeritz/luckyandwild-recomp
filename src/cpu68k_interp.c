@@ -7,6 +7,7 @@
 #include "lw.h"
 #include "m68k.h"
 #include "m68kcpu.h"
+#include "m68kops.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,6 +20,7 @@ int  lw_irq_level(int cpu);
 
 static int running = -1;     /* cpu whose context is live in Musashi, -1 none */
 static int loaded = -1;
+static bool rehearsal;       /* 16:9: reads and writes go to wide.c's copy of the memory */
 
 static void ctx_switch(int cpu)
 {
@@ -28,21 +30,24 @@ static void ctx_switch(int cpu)
     loaded = cpu;
 }
 
-unsigned int m68k_read_memory_8(unsigned int a)  { return lw_m68k_read8(running < 0 ? loaded : running, a); }
-unsigned int m68k_read_memory_16(unsigned int a) { return lw_m68k_read16(running < 0 ? loaded : running, a); }
-unsigned int m68k_read_memory_32(unsigned int a)
+unsigned int m68k_read_memory_8(unsigned int a)
 {
-    int c = running < 0 ? loaded : running;
-    return ((u32)lw_m68k_read16(c, a) << 16) | lw_m68k_read16(c, a + 2);
+    if (rehearsal) return (lw_wide_read(a) >> (a & 1 ? 0 : 8)) & 0xff;
+    return lw_m68k_read8(running < 0 ? loaded : running, a);
 }
-void m68k_write_memory_8(unsigned int a, unsigned int d)  { lw_m68k_write8(running < 0 ? loaded : running, a, (u8)d); }
-void m68k_write_memory_16(unsigned int a, unsigned int d) { lw_m68k_write16(running < 0 ? loaded : running, a, (u16)d); }
-void m68k_write_memory_32(unsigned int a, unsigned int d)
+unsigned int m68k_read_memory_16(unsigned int a) { return rehearsal ? lw_wide_read(a) : lw_m68k_read16(running < 0 ? loaded : running, a); }
+unsigned int m68k_read_memory_32(unsigned int a) { u32 hi = m68k_read_memory_16(a); return hi << 16 | m68k_read_memory_16(a + 2); }
+void m68k_write_memory_8(unsigned int a, unsigned int d)
 {
-    int c = running < 0 ? loaded : running;
-    lw_m68k_write16(c, a, (u16)(d >> 16));
-    lw_m68k_write16(c, a + 2, (u16)d);
+    if (rehearsal) lw_wide_write(a, (u16)((d & 0xff) * 0x101), a & 1 ? 0x00ff : 0xff00);
+    else lw_m68k_write8(running < 0 ? loaded : running, a, (u8)d);
 }
+void m68k_write_memory_16(unsigned int a, unsigned int d)
+{
+    if (rehearsal) lw_wide_write(a, (u16)d, 0xffff);
+    else lw_m68k_write16(running < 0 ? loaded : running, a, (u16)d);
+}
+void m68k_write_memory_32(unsigned int a, unsigned int d) { m68k_write_memory_16(a, d >> 16); m68k_write_memory_16(a + 2, d); }
 unsigned int m68k_read_disassembler_8(unsigned int a)  { return m68k_read_memory_8(a); }
 unsigned int m68k_read_disassembler_16(unsigned int a) { return m68k_read_memory_16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory_32(a); }
@@ -119,6 +124,23 @@ int lw_interp_execute(int cycles)
 void lw_cpu68k_yield(void)
 {
     if (running >= 0) m68k_end_timeslice();
+}
+
+/* 16:9: run the subroutine this CPU is about to start, to its end, on wide.c's copy of the memory.  The CPU then
+   stands where it was, and no time has passed for it */
+void lw_cpu68k_rehearse(void)
+{
+    static m68ki_cpu_core now; int cycles = GET_CYCLES();
+    now = m68ki_cpu;
+    rehearsal = true; CPU_INT_LEVEL = 0;
+    u32 sp = REG_A[7] + 4, back = m68k_read_memory_32(REG_A[7]);
+    for (int n = 0; n < 1000000 && (REG_PC != back || REG_A[7] != sp); n++) {
+        REG_PPC = REG_PC;
+        REG_IR = m68ki_read_imm_16();
+        m68ki_instruction_jump_table[REG_IR]();
+    }
+    rehearsal = false;
+    m68ki_cpu = now; SET_CYCLES(cycles);
 }
 
 #include <stdio.h>

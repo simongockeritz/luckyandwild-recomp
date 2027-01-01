@@ -15,6 +15,8 @@
 #define BLACK_PEN 0x2000
 
 static int S = 1;              /* scale factor */
+static int M;                  /* 16:9: extra native columns on each side of the output (0 at 4:3) */
+static int W;                  /* how many of them this frame uses: M while driving, else 0 (black sides) */
 static int OW, OH;             /* output size */
 static u32 *frame;             /* ARGB output */
 static int last_line;          /* next native line to render */
@@ -32,7 +34,7 @@ typedef struct {
 
 #define MAX_TILES 8192
 static spr_tile tiles[MAX_TILES];
-static int ntiles;
+static int ntiles, tiles_W;    /* tiles_W: W when the list was made */
 /* per native line: list of tile indices, in draw order */
 static u16 *line_tiles[LW_VIS_H];
 static int line_count[LW_VIS_H], line_cap[LW_VIS_H];
@@ -53,20 +55,17 @@ static u16 spr_latch[0x10000], spr_latch_pos[4];
 
 int lw_hide_crosshair;
 
-static void build_sprites(lw_machine *m)
+/* the sprites of a list, as far as they are in columns left to right */
+static void add_sprites(const u16 *table, const u16 *list, int left, int right)
 {
-    (void)m;
     const u16 *ram = spr_latch;
-    const u16 *table = ram;               /* 0x0000 */
-    const u16 *list = ram + 0x2000 / 2;
     const u16 *clipt = ram + 0x2400 / 2;
     const u16 *format = ram + 0x4000 / 2;
     const u16 *tilet = ram + 0x8000 / 2;
-    ntiles = 0;
-    memset(line_count, 0, sizeof line_count);
 
     int xscroll = sext(spr_latch_pos[1], 9) + 0x26;
     int yscroll = sext(spr_latch_pos[0], 9) + 0x19;
+    int bits = table == ram ? 11 : 15, longest = table == ram ? 0x3ff : 0x7fff;    /* of a position, of a size.  Those made for the sides are not for the video chip */
 
     for (int i = 0; i < 256; i++) {
         u16 which = list[i];
@@ -86,10 +85,18 @@ static void build_sprites(lw_machine *m)
         u16 hsize = e[4], vsize = e[5];
         hpos -= xscroll; vpos -= yscroll;
         int ce = (palette >> 8) & 0xf;
-        int cx0 = clipt[ce * 4 + 0] - xscroll, cx1 = clipt[ce * 4 + 1] - xscroll;
+        int cx0 = (s16)clipt[ce * 4 + 0] - xscroll, cx1 = (s16)clipt[ce * 4 + 1] - xscroll;
         int cy0 = clipt[ce * 4 + 2] - yscroll, cy1 = clipt[ce * 4 + 3] - yscroll;
-        hpos = sext(hpos & 0x7ff, 11);
-        vpos = sext(vpos & 0x7ff, 11);
+        if (W) {
+            if (cx0 < LW_VIS_W && cx1 >= 0) {     /* clip windows that reach the picture's edge follow it outwards */
+                if (cx0 <= 0 && cx0 > -W) cx0 = -W;
+                if (cx1 >= LW_VIS_W - 1 && cx1 < LW_VIS_W - 1 + W) cx1 = LW_VIS_W - 1 + W;
+            }
+            if (cx0 < left) cx0 = left;
+            if (cx1 > right) cx1 = right;
+        }
+        hpos = sext(hpos, bits);
+        vpos = sext(vpos, bits);
         int tile_index = format[fmt * 4 + 0];
         u16 f = format[fmt * 4 + 1];
         int dx = format[fmt * 4 + 2] & 0x1ff, dy = format[fmt * 4 + 3] & 0x1ff;
@@ -97,7 +104,7 @@ static void build_sprites(lw_machine *m)
         if (!num_cols) num_cols = 16;
         if (!num_rows) num_rows = 16;
         bool flipx = hsize & 0x8000, flipy = vsize & 0x8000;
-        hsize &= 0x3ff; vsize &= 0x3ff;
+        hsize &= longest; vsize &= longest;
         if (hsize && vsize) {
             u32 zoomx = ((u32)hsize << 16) / (num_cols * 16);
             s32 dxz = (s32)(((dx & 0xff) * zoomx + 0x8000) >> 16); if (dx & 0x100) dxz = -dxz;
@@ -122,7 +129,7 @@ static void build_sprites(lw_machine *m)
                     if (!(t & 0x8000) && ntiles < MAX_TILES) {
                         int sw = (int)((zx * 16 + 0x8000) >> 16);
                         int sh = (int)((zy * 16 + 0x8000) >> 16);
-                        if (sw > 0 && sh > 0) {
+                        if (sw > 0 && sh > 0 && (!W || (x <= cx1 && x + sw > cx0))) {
                             spr_tile *st = &tiles[ntiles];
                             st->x = (s16)x; st->y = (s16)y; st->w = (s16)sw; st->h = (s16)sh;
                             st->dx = (16u << 16) / sw; st->dy = (16u << 16) / sh;
@@ -148,11 +155,40 @@ static void build_sprites(lw_machine *m)
     }
 }
 
+static void build_sprites(lw_machine *m)
+{
+    ntiles = 0; tiles_W = W;
+    memset(line_count, 0, sizeof line_count);
+    add_sprites(spr_latch, spr_latch + 0x2000 / 2, 0, LW_VIS_W - 1);
+    if (!W) return;
+    const u16 *table; u16 list[256]; int n = lw_wide_sides(m, spr_latch, spr_latch_pos, &table);     /* 16:9: the sides have sprites of their own */
+    for (; n > 0; n -= 256, table += 256 * 8) {
+        for (int i = 0; i < 256; i++) list[i] = (u16)(i | (i == n - 1 || i == 255) << 8);
+        add_sprites(table, list, -W, -1); add_sprites(table, list, LW_VIS_W, LW_VIS_W - 1 + W);
+    }
+}
+
 /* ---------------- per-line compositing ---------------- */
 typedef struct {
     u16 *pen; u8 *pri; u16 *spr;
-    u16 c123[6][LW_VIS_W];      /* native-resolution tilemap pens, 0xffff = transparent */
+    u16 c123[6][LW_VIS_W + 2 * LW_WIDE];   /* native-resolution tilemap pens, 0xffff = transparent; column 0 is at LW_WIDE */
 } rowbuf;
+
+#define SOLID_TILE 0x07ef      /* plain tile the full-screen "damage" flash is made of */
+
+static u16 side_vram[0x8000];  /* 16:9: the tilemaps for the sides */
+
+/* the picture's clip window (columns).  A scene opens from the middle, STEP more columns on each side every frame, and
+   at 16:9 it carries on like that until the sides are open too */
+#define STEP 18
+static int side_open;          /* how many columns of each side are */
+
+static void widen_window(int *x0, int *x1)
+{
+    if (*x0 < 0) *x0 = 0;
+    if (*x1 > LW_VIS_W - 1) *x1 = LW_VIS_W - 1;
+    if (W && *x0 == 0 && *x1 == LW_VIS_W - 1) { *x0 = -side_open; *x1 += side_open; }
+}
 
 /* tilemap pens for one native line (tilemaps are pixel art: no resampling needed) */
 static void c123_line(lw_machine *m, rowbuf *rb, int yn, int xn0, int xn1, u8 *layer_pri)
@@ -163,7 +199,7 @@ static void c123_line(lw_machine *m, rowbuf *rb, int yn, int xn0, int xn1, u8 *l
         u16 c = ctrl[0x10 + i];
         layer_pri[i] = (c & 8) ? 0xff : (u8)(c & 7);
         if (c & 8) continue;
-        u16 *out = rb->c123[i];
+        u16 *out = rb->c123[i] + LW_WIDE;
         int palbase = 0x1000 + ((ctrl[0x18 + i] & 7) << 8);
         int ty, base, cols, sx_add;
         if (i < 4) {
@@ -177,10 +213,19 @@ static void c123_line(lw_machine *m, rowbuf *rb, int yn, int xn0, int xn1, u8 *l
         }
         const u16 *vram = m->v.c123_vram + base + (ty >> 3) * cols;
         int py = ty & 7;
+        bool flash = i == 4 && vram[0] == SOLID_TILE && vram[35] == SOLID_TILE;
         for (int xn = xn0; xn <= xn1; xn++) {
             int tx = xn + sx_add;
             if (i < 4) tx &= 511;
-            u16 code = vram[tx >> 3];
+            const u16 *row = vram;
+            if ((unsigned)xn >= LW_VIS_W) {               /* 16:9 */
+                row = side_vram + (vram - m->v.c123_vram);
+                if (i > 3) {                              /* the fixed tilemaps are only 36 tiles wide */
+                    if (!flash) { out[xn] = 0xffff; continue; }
+                    tx = xn & 7;
+                }
+            }
+            u16 code = row[tx >> 3];
             int px = tx & 7;
             if (!(mask[code * 8 + py] & (0x80 >> px))) { out[xn] = 0xffff; continue; }
             /* bitswap<16>(code, 13,12,11,15,14,10..0) */
@@ -209,7 +254,7 @@ static inline int roz_pixel(lw_machine *m, u32 xpos, u32 ypos, u8 *out)
 }
 
 typedef struct {
-    int wrap, size, color, priority, left, top, scanline, enabled;
+    int wrap, size, color, priority, left, top, scanline, enabled, stay;    /* stay: 16:9, see widen_windscreen */
     s64 startx, starty, incxx, incxy, incyx, incyy;
 } roz_params;
 
@@ -220,7 +265,7 @@ static void roz_unpack(const u16 *src, roz_params *p)
     p->wrap = !(t & 0x0800);
     p->size = 512 << ((t & 0x0300) >> 8);
     p->color = (t & 0xf) * 256;
-    p->priority = (t & 0xf0) >> 4;
+    p->priority = (t & 0xf0) >> 4; p->stay = 0;
     s32 v;
     t = src[2]; p->left = (t & 0x7000) >> 3; v = (t & 0x8000) ? (s16)(t | 0xf000) : (t & 0x0fff); p->incxx = v;
     t = src[3]; p->top = (t & 0x7000) >> 3;  v = (t & 0x8000) ? (s16)(t | 0xf000) : (t & 0x0fff); p->incxy = v;
@@ -234,19 +279,36 @@ static void roz_unpack(const u16 *src, roz_params *p)
     p->incxx <<= 8; p->incxy <<= 8; p->incyx <<= 8; p->incyy <<= 8;
 }
 
+/* 16:9: the breaking windscreen.  In the map are two pictures of 288 columns, next to each other: the cracks, which go on
+   mirrored at the sides, and a white flash with the outline of the windscreen, which goes on at its edges.
+   stay: -1 the cracks, else the flash and where it begins.
+   The game shows either from its third column on, so its last two columns are already the first two of the next picture: a
+   white line that is hidden behind the rim of the arcade monitor.  At 16:9 it would be in plain sight, so the sides begin
+   there, two columns early.  This and two things in tunnels (lw_video_render_lines) are all that is different in the middle */
+static void widen_windscreen(roz_params *p)
+{
+    int picture = ((int)(p->startx >> 16) + LW_VIS_W / 2) / LW_VIS_W;
+    p->stay = picture ? picture * LW_VIS_W : -1;
+}
+
 /* 16 extra fraction bits so stepping by inc/S stays exact enough at any scale */
 #define FX 16
 static void draw_roz_row(lw_machine *m, rowbuf *rb, int Y, const roz_params *p, int prival, int clx0, int clx1)
 {
     s64 bx = p->startx * S + (p->scanline ? (s64)(Y % S) * p->incyx : (s64)Y * p->incyx);
     s64 by = p->starty * S + (p->scanline ? (s64)(Y % S) * p->incyy : (s64)Y * p->incyy);
-    s64 cx = ((bx + (s64)clx0 * p->incxx) << FX) / S;
-    s64 cy = ((by + (s64)clx0 * p->incxy) << FX) / S;
+    int a0 = clx0 < 0 ? 0 : clx0;     /* step from here so the middle 288 columns are the same at any width */
     s64 sxx = (p->incxx << FX) / S, sxy = (p->incxy << FX) / S;
+    s64 cx = ((bx + (s64)a0 * p->incxx) << FX) / S + (clx0 - a0) * sxx;
+    s64 cy = ((by + (s64)a0 * p->incxy) << FX) / S + (clx0 - a0) * sxy;
     u32 size_mask = (u32)p->size - 1;
-    u16 *pen = rb->pen; u8 *pri = rb->pri;
+    u16 *pen = rb->pen + M * S; u8 *pri = rb->pri + M * S;
     for (int X = clx0; X <= clx1; X++, cx += sxx, cy += sxy) {
         s32 ix = (s32)(cx >> (FX + 16)), iy = (s32)(cy >> (FX + 16));
+        if (p->stay && (X < 0 || X >= (LW_VIS_W - 2) * S)) {
+            if (p->stay < 0) ix = (X < 0 ? 3 : 575) - ix;
+            else ix = ix < p->stay ? p->stay : ix > p->stay + LW_VIS_W - 1 ? p->stay + LW_VIS_W - 1 : ix;
+        }
         u32 xpos, ypos;
         if (p->wrap) {
             if (p->scanline) { xpos = (u32)ix & 0xfff; ypos = (u32)iy & 0xfff; }
@@ -278,6 +340,7 @@ static void roz_line_params(lw_machine *m, int yn, roz_params out[2])
             if (ls[1] & 0x8000) continue;
             roz_unpack(ls, p); p->scanline = 1;
         } else { roz_unpack(src, p); p->scanline = 0; }
+        if (W && p->priority == 15) widen_windscreen(p);
         p->enabled = 1;
     }
 }
@@ -310,22 +373,24 @@ static void draw_road_row(lw_machine *m, rowbuf *rb, const road_line *r, int clx
     const u16 *tmap = m->v.road + ((r->sourcey >> 4) & 511) * 64;
     const u16 *tiles = m->v.road + 0x8000 + (r->sourcey & 15) * 2;
     const u8 *clut = m->rom->roadclut;
-    s64 acc = ((s64)(X0 - r->sx0 * S) * r->dsourcex << 8) / S, step = ((s64)r->dsourcex << 8) / S;
+    int a0 = X0 < 0 ? 0 : X0;
+    s64 step = ((s64)r->dsourcex << 8) / S, acc = ((s64)(a0 - r->sx0 * S) * r->dsourcex << 8) / S + (X0 - a0) * step;
+    u16 *pen = rb->pen + M * S; u8 *pri = rb->pri + M * S;
     for (int X = X0; X <= X1; X++, acc += step) {
         u32 sx = (u32)(acc >> 24) & 1023;
         u16 te = tmap[sx >> 4];
         u16 w = tiles[(te & 0x3ff) * 32 + ((sx & 15) >> 3)];
         int b = 7 - (sx & 7);
         int pix = (((w >> (8 + b)) & 1) << 1) | ((w >> b) & 1);
-        rb->pen[X] = (u16)(0xf00 | clut[((te >> 10) * 4 + pix) & 0xff]);
-        rb->pri[X] = (u8)r->pri;
+        pen[X] = (u16)(0xf00 | clut[((te >> 10) * 4 + pix) & 0xff]);
+        pri[X] = (u8)r->pri;
     }
 }
 
 static void draw_sprites_row(lw_machine *m, rowbuf *rb, int Y, int clx0, int clx1)
 {
     int yn = Y / S;
-    u16 *spr = rb->spr;
+    u16 *spr = rb->spr + M * S;
     for (int X = clx0; X <= clx1; X++) spr[X] = 0xffff;
     int n = line_count[yn];
     if (!n) return;
@@ -347,7 +412,8 @@ static void draw_sprites_row(lw_machine *m, rowbuf *rb, int Y, int clx0, int clx
         if (X1 > clx1) X1 = clx1;
         if (X0 > X1) continue;
         u16 col = (u16)((t->pri << 12) | t->pal);
-        s64 acc = ((s64)(X0 - t->x * S) * t->dx << 8) / S, step = ((s64)t->dx << 8) / S;
+        int a0 = X0 < 0 ? 0 : X0;
+        s64 step = ((s64)t->dx << 8) / S, acc = ((s64)(a0 - t->x * S) * t->dx << 8) / S + (X0 - a0) * step;
         if (!t->flipx) {
             for (int X = X0; X <= X1; X++, acc += step) {
                 u8 c = src[(acc >> 24) & 15];
@@ -371,8 +437,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
 {
     int cminx = m->v.c116_regs[0] - 0x4a, cmaxx = m->v.c116_regs[1] - 0x4a - 1;
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
-    if (cminx < 0) cminx = 0;
-    if (cmaxx > LW_VIS_W - 1) cmaxx = LW_VIS_W - 1;
+    widen_window(&cminx, &cmaxx);
     bool visible = yn >= cminy && yn <= cmaxy && cminx <= cmaxx;
     u32 black = palette_rgb[BLACK_PEN];
     if (!visible) {
@@ -395,12 +460,12 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
     }
 
     for (int Y = Y0; Y < Y1; Y++) {
-        u16 *pen = rb->pen; u8 *pri = rb->pri;
-        for (int X = 0; X < OW; X++) { pen[X] = BLACK_PEN; pri[X] = 0; }
+        u16 *pen = rb->pen + M * S; u8 *pri = rb->pri + M * S;
+        for (int X = 0; X < OW; X++) { rb->pen[X] = BLACK_PEN; rb->pri[X] = 0; }
         for (int k = 0; k < ni; k++) {
             layer_item *it = &items[k];
             if (it->kind == 0) {
-                const u16 *src = rb->c123[it->idx];
+                const u16 *src = rb->c123[it->idx] + LW_WIDE;
                 for (int xn = cminx; xn <= cmaxx; xn++) {
                     u16 v = src[xn];
                     if (v == 0xffff) continue;
@@ -411,7 +476,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
             else draw_roz_row(m, rb, Y, &roz[it->idx], it->pri, clx0, clx1);
         }
         draw_sprites_row(m, rb, Y, clx0, clx1);
-        u16 *spr = rb->spr;
+        u16 *spr = rb->spr + M * S;
         for (int X = clx0; X <= clx1; X++) {
             u16 s = spr[X];
             if (s == 0xffff) continue;
@@ -424,7 +489,7 @@ static void render_line(lw_machine *m, int yn, int Y0, int Y1, rowbuf *rb)
             }
         }
         u32 *out = frame + (size_t)Y * OW;
-        for (int X = 0; X < OW; X++) { u16 pn = pen[X]; out[X] = palette_rgb[pn >= BLACK_PEN ? BLACK_PEN : pn]; }
+        for (int X = 0; X < OW; X++) { u16 pn = rb->pen[X]; out[X] = palette_rgb[pn >= BLACK_PEN ? BLACK_PEN : pn]; }
     }
 }
 
@@ -563,8 +628,7 @@ static void gpu_capture_line(lw_machine *m, int yn)
     memset(L, 0, sizeof(s32) * LW_GPU_LINE_INTS);
     int cminx = m->v.c116_regs[0] - 0x4a, cmaxx = m->v.c116_regs[1] - 0x4a - 1;
     int cminy = m->v.c116_regs[2] - 0x21, cmaxy = m->v.c116_regs[3] - 0x21 - 1;
-    if (cminx < 0) cminx = 0;
-    if (cmaxx > LW_VIS_W - 1) cmaxx = LW_VIS_W - 1;
+    widen_window(&cminx, &cmaxx);
     bool visible = yn >= cminy && yn <= cmaxy && cminx <= cmaxx;
     L[0] = cminx; L[1] = cmaxx; L[2] = visible;
     const u16 *ctrl = m->v.c123_ctrl;
@@ -581,7 +645,9 @@ static void gpu_capture_line(lw_machine *m, int yn)
             base = i * 0x1000; cols = 64; sx_add = (ctrl[i * 4 + 1] & 0x1ff) + 44 + adj[i];
         } else { ty = yn; base = (i == 4 ? 0x4000 : 0x4400) + 8; cols = 36; sx_add = 0; }
         T[2] = sx_add;
-        T[3] = (base + (ty >> 3) * cols) | ((ty & 7) << 16) | ((i < 4) << 20);
+        const u16 *vram = m->v.c123_vram + base + (ty >> 3) * cols;
+        bool flash = i == 4 && vram[0] == SOLID_TILE && vram[35] == SOLID_TILE;
+        T[3] = (base + (ty >> 3) * cols) | ((ty & 7) << 16) | ((i < 4) << 20) | (flash << 21);
     }
     road_line road; road_line_params(m, yn, &road);
     s32 *R = &L[28];
@@ -592,7 +658,7 @@ static void gpu_capture_line(lw_machine *m, int yn)
         s32 *Z = &L[36 + w * 16];
         roz_params *p = &roz[w];
         Z[0] = p->enabled; Z[1] = p->wrap | (p->scanline << 1); Z[2] = p->size; Z[3] = p->color;
-        Z[4] = p->priority; Z[5] = p->left; Z[6] = p->top;
+        Z[4] = p->priority; Z[5] = p->left; Z[6] = p->top; Z[7] = p->stay;
         Z[8] = (s32)p->startx; Z[9] = (s32)p->starty; Z[10] = (s32)p->incxx; Z[11] = (s32)p->incxy;
         Z[12] = (s32)p->incyx; Z[13] = (s32)p->incyy;
     }
@@ -618,7 +684,8 @@ static void gpu_vblank(lw_machine *m)
         for (int k = 0; k < n; k++) gpu_cur.idx[nidx++] = line_tiles[y][k];
         gpu_cur.line_list[y][1] = n;
     }
-    memcpy(gpu_cur.c123_vram, m->v.c123_vram, sizeof gpu_cur.c123_vram);
+    memcpy(gpu_cur.c123_vram[0], m->v.c123_vram, sizeof gpu_cur.c123_vram[0]);
+    if (W) lw_wide_tilemaps(m, gpu_cur.c123_vram[1]);
     memcpy(gpu_cur.roz_vram, m->v.roz_vram, sizeof gpu_cur.roz_vram);
     memcpy(gpu_cur.road, m->v.road, sizeof gpu_cur.road);
     for (int i = 0; i < 0x2000; i++) gpu_cur.palette[i] = palette_rgb[i];
@@ -640,13 +707,16 @@ void lw_video_set_scale(int scale)
     if (scale < 1) scale = 1;
     if (scale > 10) scale = 10;
     S = scale;
-    OW = LW_VIS_W * S; OH = LW_VIS_H * S;
+    OW = (LW_VIS_W + 2 * M) * S; OH = LW_VIS_H * S;
     free(frame);
     frame = calloc((size_t)OW * OH, 4);
     alloc_rowbufs();
 }
 
 int lw_video_scale(void) { return S; }
+
+void lw_video_set_wide(int on) { M = on ? LW_WIDE : 0; W = lw_wide_on ? M : 0; lw_video_set_scale(S); }
+int lw_video_margin(void) { return M; }
 
 static void update_palette(lw_machine *m)
 {
@@ -657,9 +727,31 @@ static void update_palette(lw_machine *m)
 
 void lw_video_begin_frame(lw_machine *m)
 {
-    (void)m;
+    if (!W) side_open = M;
+    W = lw_wide_on ? M : 0;
+    bool full = m->v.c116_regs[0] <= 0x4a && m->v.c116_regs[1] >= 0x4a + LW_VIS_W;
+    side_open = !full ? 0 : side_open + STEP < M ? side_open + STEP : M;
+    if (W != tiles_W) build_sprites(m);           /* another picture format, or a state was loaded */
     last_line = 0;
     start_threads();
+}
+
+/* is the ground (tilemap 2) one black tile across the picture in this line? */
+static bool black_ground(const lw_machine *m, int yn)
+{
+    const u16 *ctrl = m->v.c123_ctrl; int ty = (yn + (ctrl[11] & 0x1ff) + 24) & 511;
+    const u16 *row = m->v.c123_vram + 0x2000 + (ty >> 3) * 64; u16 code = row[0];
+    for (int c = 1; c < 36; c++) if (row[c] != code) return false;
+    int t = (code & 0x07ff) | (code >> 14 & 1) << 11 | (code >> 15 & 1) << 12 | (code >> 11 & 1) << 13 | (code >> 12 & 1) << 14 | (code >> 13 & 1) << 15;
+    int pen = 0x1000 + ((ctrl[0x1a] & 7) << 8) + m->rom->chr[t * 64 + (ty & 7) * 8];
+    return (m->rom->chrmask[code * 8 + (ty & 7)] & 0x80) && !(m->v.pal_r[pen] | m->v.pal_g[pen] | m->v.pal_b[pen]);
+}
+
+/* is the dark of a tunnel in this line, behind the ground? */
+static bool dark_behind(int yn)
+{
+    for (int k = 0; k < line_count[yn]; k++) if (tiles[line_tiles[yn][k]].pri == 3 && tiles[line_tiles[yn][k]].pal == 0x700) return true;
+    return false;
 }
 
 void lw_video_render_lines(lw_machine *m, int y0, int y1)
@@ -667,9 +759,28 @@ void lw_video_render_lines(lw_machine *m, int y0, int y1)
     (void)y0;
     if (y1 > LW_VIS_H) y1 = LW_VIS_H;
     if (y1 <= last_line) return;
+    /* 16:9: all through a tunnel the black ground ends at row 167.  On the arcade screen the bonnet hides what is below, but for
+       a corner at times.  At the sides it lies lower, and the sky would show above it.  So from there on the ground gets the
+       scroll it has when the end of the tunnel is in sight: black down to row 207 */
+    bool low = W && y1 > 168 && (m->v.c123_ctrl[11] & 0x1ff) == 0x88 && black_ground(m, 167);
+    if (low && last_line < 168) lw_video_render_lines(m, y0, 168);
+    /* 16:9: in a tunnel a raster interrupt makes the ground black, but one line late, now and then two or three.  By then the
+       dark above has ended, and the ground of the world outside shows, as a thin bright line across the tunnel.  So those
+       lines are drawn again, with the black ground */
+    static u16 ground;
+    int row = (last_line + 23 + ground) & 511;                    /* of the tilemap, in the line drawn last; the ground begins at 0 */
+    if (W && row < 128 && last_line > 4 && m->v.c123_ctrl[11] != ground && black_ground(m, last_line - 1)) {
+        int late = 1;
+        while (late < 4 && late <= row && dark_behind(last_line - 1 - late)) late++;
+        last_line -= late;
+    }
+    ground = m->v.c123_ctrl[11];
+    if (low) m->v.c123_ctrl[11] = 0x260;
     update_palette(m);
+    if (W && gpu_mode != 1) lw_wide_tilemaps(m, side_vram);       /* the graphics card gets them in gpu_vblank */
     if (gpu_mode) { for (int y = last_line; y < y1; y++) gpu_capture_line(m, y); }
     else render_rows_parallel(m, last_line, y1);
+    m->v.c123_ctrl[11] = ground;
     last_line = y1;
 }
 
@@ -685,6 +796,7 @@ void lw_video_vblank(lw_machine *m)
 void lw_video_state(lw_ser *s, lw_machine *m)
 {
     LW_SER(s, spr_latch); LW_SER(s, spr_latch_pos);
+    if (!s->saving) lw_wide_reset(false);
     if (!s->saving && !s->error) build_sprites(m);
 }
 

@@ -13,7 +13,7 @@ typedef struct {
     int ntiles;
     s32 line_list[LW_VIS_H][2];   /* offset, count into idx */
     u16 idx[LW_GPU_MAX_IDX];
-    u16 c123_vram[0x8000];
+    u16 c123_vram[2][0x8000];     /* 1: for the sides at 16:9 */
     u16 roz_vram[0x8000];
     u16 road[0x10000];
     u32 palette[0x2001];

@@ -117,11 +117,12 @@ static aim_state aim[2] = { { 144, 110, false }, { 200, 110, false } };
 static void pad_aim(int p, double dx, double dy, double dt, int ymin, int ymax, lw_gun_state *gun)
 {
     aim_state *a = &aim[p];
+    int side = lw_wide_on ? LW_WIDE : 0;      /* 16:9: the guns reach the sides too */
     if (dcfg.aim_mode == 1) {
         /* absolute: stick position = crosshair position, centre at rest */
         if (dx != 0 || dy != 0 || a->used) {
             a->used = true;
-            a->x = (LW_VIS_W - 1) * 0.5 * (1 + dx);
+            a->x = (LW_VIS_W - 1) * 0.5 + ((LW_VIS_W - 1) * 0.5 + side) * dx;
             a->y = (ymin + ymax) * 0.5 + (ymax - ymin) * 0.5 * dy;
         }
     } else if (dx != 0 || dy != 0) {
@@ -129,10 +130,10 @@ static void pad_aim(int p, double dx, double dy, double dt, int ymin, int ymax, 
         a->used = true;
         double sp = 320.0 * dcfg.aim_speed;
         double mx = dx * fabs(dx), my = dy * fabs(dy);
-        a->x = clampd(a->x + mx * sp * dt, 0, LW_VIS_W - 1);
+        a->x = clampd(a->x + mx * sp * dt, -side, LW_VIS_W - 1 + side);
         a->y = clampd(a->y + my * sp * 0.8 * dt, ymin, ymax);
     }
-    if (a->used) { gun->x = clampd(a->x, 0, LW_VIS_W - 1); gun->y = clampd(a->y, ymin, ymax); gun->valid = true; }
+    if (a->used) { gun->x = clampd(a->x, -side, LW_VIS_W - 1 + side); gun->y = clampd(a->y, ymin, ymax); gun->valid = true; }
 }
 
 void dev_mouse_moved(void) { aim[0].used = false; }

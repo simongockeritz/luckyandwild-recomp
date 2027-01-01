@@ -17,7 +17,7 @@ static const char *vs_src =
 static const char *fs_src =
 "#version 330 core\n"
 "out vec4 frag;\n"
-"uniform int S;\n"
+"uniform int S, M;\n"
 "uniform usampler2D tChr, tChrMask, tRoz, tRozMask, tSpr, tC123, tRozV, tRoad, tClut;\n"
 "uniform sampler2D tPal;\n"
 "uniform isampler2D tLine, tTiles, tLineList;\n"
@@ -30,6 +30,10 @@ static const char *fs_src =
 "  int tx = xn + P.z;\n"
 "  int rowbase = P.w & 0xffff, py = (P.w >> 16) & 7; bool wrap = (P.w & 0x100000) != 0;\n"
 "  if (wrap) tx &= 511;\n"
+"  if (xn < 0 || xn >= 288) {\n"     /* 16:9: c123_line in video.c */
+"    rowbase += 0x8000;\n"
+"    if (!wrap) { if ((P.w & 0x200000) == 0) return false; tx = xn & 7; }\n"
+"  }\n"
 "  int code = int(f8(tC123, rowbase + (tx >> 3)));\n"
 "  int px = tx & 7;\n"
 "  if ((f8(tChrMask, code * 8 + py) & (0x80u >> uint(px))) == 0u) return false;\n"
@@ -66,6 +70,7 @@ static const char *fs_src =
 "  int cy = starty + xn * incxy + (fx * incxy + fy * incyy) / S;\n"
 "  if (!scan) { cx += yn * incyx; cy += yn * incyy; }\n"
 "  int ix = cx >> 16, iy = cy >> 16;\n"
+"  if (B.w != 0 && (xn < 0 || xn >= 286)) ix = B.w < 0 ? (xn < 0 ? 3 : 575) - ix : clamp(ix, B.w, B.w + 287);\n"     /* 16:9: draw_roz_row in video.c */
 "  int xpos, ypos;\n"
 "  if (wrap) {\n"
 "    if (scan) { xpos = ix & 0xfff; ypos = iy & 0xfff; }\n"
@@ -92,8 +97,8 @@ static const char *fs_src =
 "ivec4 tile(int t, int f) { int i = t * 4 + f; return texelFetch(tTiles, ivec2(i & 4095, i >> 12), 0); }\n"
 "\n"
 "void main() {\n"
-"  int Xo = int(gl_FragCoord.x), Yo = int(gl_FragCoord.y);\n"
-"  int xn = Xo / S, fx = Xo % S, yn = Yo / S, fy = Yo % S;\n"
+"  int Xt = int(gl_FragCoord.x), Yo = int(gl_FragCoord.y);\n"
+"  int Xo = Xt - M * S, xn = Xt / S - M, fx = Xt % S, yn = Yo / S, fy = Yo % S;\n"
 "  ivec4 clip = L(yn, 0);\n"
 "  int pen = BLACK, pri = 0;\n"
 "  if (clip.z != 0 && xn >= clip.x && xn <= clip.y) {\n"
@@ -192,7 +197,7 @@ int lw_gpu_init(const lw_roms *r)
     t_spr = mk_tex(GL_R8UI, 4096, 1024, GL_RED_INTEGER, GL_UNSIGNED_BYTE, r->spr);
     t_clut = mk_tex(GL_R8UI, 256, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, r->roadclut);
     /* per-frame data */
-    t_c123 = mk_tex(GL_R16UI, 4096, 8, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
+    t_c123 = mk_tex(GL_R16UI, 4096, 16, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     t_rozv = mk_tex(GL_R16UI, 4096, 8, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     t_road = mk_tex(GL_R16UI, 4096, 16, GL_RED_INTEGER, GL_UNSIGNED_SHORT, NULL);
     t_pal = mk_tex(GL_RGBA8, 4096, 3, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
@@ -208,7 +213,7 @@ int lw_gpu_init(const lw_roms *r)
 
 static void ensure_target(int scale)
 {
-    int w = LW_VIS_W * scale, h = LW_VIS_H * scale;
+    int w = (LW_VIS_W + 2 * lw_video_margin()) * scale, h = LW_VIS_H * scale;
     if (out_tex && w == out_w && h == out_h) return;
     if (out_tex) glDeleteTextures(1, &out_tex);
     out_tex = mk_tex(GL_RGBA8, w, h, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -231,7 +236,7 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale)
 {
     ensure_target(scale);
     cur_scale = scale;
-    upload(t_c123, 4096, 8, GL_RED_INTEGER, GL_UNSIGNED_SHORT, f->c123_vram);
+    upload(t_c123, 4096, lw_video_margin() ? 16 : 8, GL_RED_INTEGER, GL_UNSIGNED_SHORT, f->c123_vram);
     upload(t_rozv, 4096, 8, GL_RED_INTEGER, GL_UNSIGNED_SHORT, f->roz_vram);
     upload(t_road, 4096, 16, GL_RED_INTEGER, GL_UNSIGNED_SHORT, f->road);
     static u32 pal[4096 * 3];
@@ -260,6 +265,7 @@ unsigned lw_gpu_render(const lw_gpu_frame *f, int scale)
         glUniform1i(glGetUniformLocation(prog, binds[i].n), i);
     }
     glUniform1i(glGetUniformLocation(prog, "S"), scale);
+    glUniform1i(glGetUniformLocation(prog, "M"), lw_video_margin());
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

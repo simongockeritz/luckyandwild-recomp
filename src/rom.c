@@ -103,6 +103,7 @@ int lw_load_roms(lw_roms *r, const char *zip_path, const char *mcu_zip_path, cha
         GET(nv, "luckywld.nv", 0x2000) memcpy(r->nvdefault, nv, 0x2000); free(nv);
     }
     mz_zip_reader_end(&z.zip); z.open = false;
+    lw_wide_art(r);
 
     /* I/O MCU program: MAME device ROM namcoc68.zip / c68.bin */
     r->have_mcu = false;

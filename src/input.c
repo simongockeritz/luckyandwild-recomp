@@ -125,6 +125,7 @@ void lw_input_apply(lw_machine *m, lw_controls *c, double dt)
         int chx = p ? 3 : 4, chy = p ? 1 : 2;
         if (!c->gun[p].valid) continue;
         double gx = c->gun[p].x, gy = c->gun[p].y;   /* native screen pixels */
+        lw_wide_aim(p, calibrated(m, p), gx);
         if (calibrated(m, p)) {
             m->in.an[chx] = (u8)best_pot(m, p, 0, gx);
             m->in.an[chy] = (u8)best_pot(m, p, 1, gy);
