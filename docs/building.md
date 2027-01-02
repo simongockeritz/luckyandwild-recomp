@@ -31,6 +31,15 @@ Options: `python tools\build.py --rebuild` (from scratch), `--no-run`, `--game=<
   `c68.3d` inside some `luckywld.zip` files is not used.
 - **Something else**: delete the `build` folder and run `Build Lucky and Wild.bat rebuild`.
 
+## Testing the light guns without a gun
+
+`tests/guns_test.c` feeds made-up guns and mice to the rules in `src/guns.c`. In the project folder:
+
+    deps\w64devkit\bin\gcc.exe -Isrc tests\guns_test.c -o build\guns_test.exe
+    build\guns_test.exe
+
+It ends with the number of checks and how many of them were wrong.
+
 ## Re-recording which code runs
 
 `tools/coverage_master.bin` and `coverage_slave.bin` mark the instruction addresses seen while playing

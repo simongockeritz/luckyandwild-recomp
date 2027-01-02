@@ -4,6 +4,7 @@
 #include "font.h"
 #include "devices.h"
 #include "front.h"
+#include "guns.h"
 #include <SDL.h>
 #ifdef _WIN32
 #include <SDL_syswm.h>
@@ -43,7 +44,7 @@ bool lw_mcu_present(void);
 settings_t cfg = {
     .internal_scale = 0, .fullscreen = 0, .window_scale = 3, .aspect = 0,
     .smooth = 0, .vsync = 1, .volume = 100, .mute_unfocused = 1, .pause_unfocused = 0,
-    .gun_mode = 0, .sinden_border = 0, .show_cursor = 0, .drugs_message = 1, .steer_speed = 3.0,
+    .sinden_border = 0, .show_cursor = 0, .drugs_message = 1, .steer_speed = 3.0,
     .show_fps = 0, .renderer = 0, .game_speed = 0, .fps_cap = 0, .free_play = 0, .hide_crosshair = 0, .state_slot = 1, .shader = "off", .hdr_paper = 200, .hdr_contrast = 5, .rom_path = ""
 };
 
@@ -83,7 +84,7 @@ static void load_settings(void)
         *eq = 0; char *k = line, *v = eq + 1; trim(k); trim(v);
 #define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v);
         I(internal_scale) I(fullscreen) I(window_scale) I(aspect) I(smooth) I(vsync) I(volume)
-        I(mute_unfocused) I(pause_unfocused) I(gun_mode) I(sinden_border) I(show_cursor) I(drugs_message) I(show_fps) I(renderer) I(game_speed) I(fps_cap) I(free_play) I(state_slot) I(hide_crosshair) I(shader_picture) I(screen_curve)
+        I(mute_unfocused) I(pause_unfocused) I(sinden_border) I(show_cursor) I(drugs_message) I(show_fps) I(renderer) I(game_speed) I(fps_cap) I(free_play) I(state_slot) I(hide_crosshair) I(shader_picture) I(screen_curve)
         I(hdr) I(hdr_peak) I(hdr_paper) I(hdr_contrast) I(hdr_wide)
 #undef I
         if (!strcmp(k, "renderer")) new_format = true;
@@ -91,7 +92,7 @@ static void load_settings(void)
         if (!strcmp(k, "steer_speed")) cfg.steer_speed = atof(v);
         if (!strcmp(k, "shader")) snprintf(cfg.shader, sizeof cfg.shader, "%s", *v ? v : "off");
         if (!strcmp(k, "rom_path")) snprintf(cfg.rom_path, sizeof cfg.rom_path, "%s", v);
-        dev_load_kv(k, v);
+        dev_load_kv(k, v); guns_load(k, v);
     }
     fclose(f);
     if (cfg.hdr < HDR_OFF || cfg.hdr > HDR_STRONG) cfg.hdr = HDR_OFF;
@@ -119,8 +120,8 @@ static void save_settings(void)
     fprintf(f, "; hdr_contrast: 0-10.  hdr_wide: 1 = more colourful, the game's colours are read as P3\nhdr_contrast=%d\nhdr_wide=%d\n", cfg.hdr_contrast, cfg.hdr_wide);
     fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame (for G-Sync / FreeSync displays). The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
     fprintf(f, "[audio]\nvolume=%d\nmute_unfocused=%d\npause_unfocused=%d\n", cfg.volume, cfg.mute_unfocused, cfg.pause_unfocused);
-    fprintf(f, "[guns]\n; gun_mode: 0 = mouse / one Sinden gun, 1 = two Sinden guns (each gun is its own device)\n");
-    fprintf(f, "gun_mode=%d\nsinden_border=%d\nshow_cursor=%d\n; hide_crosshair: 1 = the game draws no crosshairs (aim with the light gun alone)\nhide_crosshair=%d\n", cfg.gun_mode, cfg.sinden_border, cfg.show_cursor, cfg.hide_crosshair);
+    fprintf(f, "[guns]\n"); guns_save(f);
+    fprintf(f, "sinden_border=%d\nshow_cursor=%d\n; hide_crosshair: 1 = the game draws no crosshairs (aim with the light gun alone)\nhide_crosshair=%d\n", cfg.sinden_border, cfg.show_cursor, cfg.hide_crosshair);
     fprintf(f, "[game]\n; free_play: 1 = a credit is added automatically, just press Start\nfree_play=%d\nstate_slot=%d\ndrugs_message=%d\nsteer_speed=%.2f\nrom_path=%s\n", cfg.free_play, cfg.state_slot, cfg.drugs_message, cfg.steer_speed, cfg.rom_path);
     dev_save(f);
     fclose(f);
@@ -166,7 +167,7 @@ static void load_controls(void)
         if (f) {
             fprintf(f, "; Lucky & Wild keyboard controls. Use key names, up to 4 per action, separated by commas.\n");
             fprintf(f, "; Examples of names: A, Left, Right Ctrl, Left Shift, Space, Return, Keypad 5, F4\n");
-            fprintf(f, "; The mouse always aims player 1's gun (left button fires). See CONTROLS.md.\n");
+            fprintf(f, "; The mouse aims player 1's gun (left button fires), unless guns are picked with F1 > Controls > Gun test. See CONTROLS.md.\n");
             for (int a = 0; a < A_COUNT; a++) fprintf(f, "%s=%s\n", action_names[a], action_defaults[a]);
             fclose(f);
         }
@@ -181,8 +182,8 @@ static void load_controls(void)
     fclose(f);
 }
 
-/* What is still down from the menu does nothing in the game until it is let go: Enter is Start as well, and the mouse button the trigger */
-static SDL_Scancode menu_used, held_key; static bool held_mouse;
+/* What is still down from the menu does nothing in the game until it is let go: Enter is Start as well, and the mouse button the trigger (guns_hold) */
+static SDL_Scancode menu_used, held_key;
 
 static bool action_down(const Uint8 *ks, int a)
 {
@@ -210,7 +211,7 @@ static SDL_GLContext glctx;
 static unsigned gpu_tex, cpu_tex;
 static bool hdr_on;
 
-static void out_size(int *w, int *h)
+void out_size(int *w, int *h)
 {
     if (use_gl) SDL_GL_GetDrawableSize(win, w, h); else SDL_GetRendererOutputSize(ren, w, h);
 }
@@ -662,7 +663,7 @@ static void set_fullscreen(int on)
 
 static void apply_cursor(void)
 {
-    bool show = cfg.show_cursor || menu_open;
+    bool show = menu_open ? !menu_gun_test() : cfg.show_cursor;      /* there, each mouse has a mark of its own */
     SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
 }
 
@@ -675,6 +676,23 @@ void game_reset(void)
     osd("Game reset");
 }
 void end_game(void) { quit = true; }
+
+static unsigned mouse_buttons(Uint32 b) { return (b & SDL_BUTTON_LMASK ? GUN_TRIGGER : 0) | (b & SDL_BUTTON_RMASK ? GUN_RIGHT : 0) | (b & SDL_BUTTON_MMASK ? GUN_MIDDLE : 0); }
+
+void on_screen(double *x, double *y)
+{
+    int wx, wy, ww, wh, ow, oh; SDL_GetWindowPosition(win, &wx, &wy); SDL_GetWindowSize(win, &ww, &wh); out_size(&ow, &oh);
+    *x = ww > 0 ? (*x - wx) * ow / ww : 0; *y = wh > 0 ? (*y - wy) * oh / wh : 0;
+}
+
+/* Every gun and every mouse moves the Windows pointer.  While there is more than one, it must not get out of the window: a shot there would bring another
+   window to the front */
+static void keep_pointer(void)
+{
+    static bool kept; bool want = focused && (menu_open ? menu_gun_test() : !paused && (guns_has(LUCKY) || guns_has(WILD)));
+    if (want != kept) SDL_SetWindowMouseGrab(win, want ? SDL_TRUE : SDL_FALSE);
+    kept = want;
+}
 
 /* Not over the Sinden border, or the guns would lose the screen */
 SDL_Rect menu_area(void)
@@ -707,7 +725,7 @@ void menu_changed(void)
     }
     if (shader_due) use_shader();
     drop_failed_shader();
-    held_key = menu_used; held_mouse = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0; dev_hold();
+    held_key = menu_used; guns_hold(mouse_buttons(SDL_GetMouseState(NULL, NULL))); dev_hold();
 }
 
 void settings_changed(const settings_t *old)
@@ -774,19 +792,15 @@ static void to_pixels(int *x, int *y)      /* from the window's own units */
     if (ww > 0 && wh > 0) { *x = (int)((double)*x * ow / ww); *y = (int)((double)*y * oh / wh); }
 }
 
-static bool window_to_native(int wx, int wy, double *nx, double *ny)
-{
-    int ww, wh, ow, oh;
-    SDL_GetWindowSize(win, &ww, &wh);
-    out_size(&ow, &oh);
-    double px = wx * (double)ow / ww, py = wy * (double)oh / wh;
-    int mg = lw_video_margin();
-    *nx = (px - game_rect.x) / game_rect.w * (LW_VIS_W + 2 * mg) - mg;
-    *ny = (py - game_rect.y) / game_rect.h * LW_VIS_H;
-    return *nx >= -mg && *nx < LW_VIS_W + mg && *ny >= 0 && *ny < LW_VIS_H;
-}
-
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* where the window and the game's picture are on the desktop, and how far the crosshairs can go */
+static gun_view gun_screen(void)
+{
+    int x, y, w, h, ow, oh, ymin, ymax; SDL_GetWindowPosition(win, &x, &y); SDL_GetWindowSize(win, &w, &h); out_size(&ow, &oh); lw_gun_screen_range(&ymin, &ymax);
+    double k = ow > 0 ? (double)w / ow : 1, side = lw_wide_on ? LW_WIDE : 0;        /* 16:9: the guns reach the sides too */
+    return (gun_view){ { x, y, w, h }, { x + game_rect.x * k, y + game_rect.y * k, game_rect.w * k, game_rect.h * k }, lw_video_margin(), !menu_open, -side, LW_VIS_W - 1 + side, ymin, ymax };
+}
 
 static void gather_input(double dt)
 {
@@ -807,22 +821,16 @@ static void gather_input(double dt)
     ctl.free_play = cfg.free_play;
     ctl.analog_steer_active = ctl.analog_gas_active = ctl.analog_brake_active = false;
 
-    int ymin, ymax; lw_gun_screen_range(&ymin, &ymax);
-    int xmin = lw_wide_on ? -LW_WIDE : 0, xmax = LW_VIS_W - 1 - xmin;     /* 16:9: the guns reach the sides too */
+    /* guns and mouse: guns.c.  As long as no gun has been picked, the Windows pointer aims for Lucky.  In the background no button counts */
+    gun_view v = gun_screen(); gun_player gun[2]; int mx, my; unsigned mb = mouse_buttons(SDL_GetMouseState(&mx, &my));
+    gun_pointer pointer = { v.window.x + mx, v.window.y + my, focused ? mb : 0, cfg.fullscreen != 0 };
+    guns_read(&v, &pointer, gun);
+    ctl.gun[0].valid = ctl.gun[1].valid = true;
+    if (gun[LUCKY].aims) { ctl.gun[0].x = gun[LUCKY].x; ctl.gun[0].y = gun[LUCKY].y; }
+    ctl.gun[0].trigger = !blocked && (gun[LUCKY].trigger || action_down(ks, A_P1_FIRE));
+    if (!blocked) { ctl.gas |= gun[LUCKY].gas; ctl.start1 |= gun[LUCKY].start; ctl.start2 |= gun[WILD].start; }
 
-    /* P1 gun: mouse (a single Sinden in mouse mode moves this cursor too) */
-    int mx, my; Uint32 mb = SDL_GetMouseState(&mx, &my);
-    if (!(mb & SDL_BUTTON_LMASK)) held_mouse = false;
-    if (held_mouse) mb &= ~SDL_BUTTON_LMASK;
-    double nx, ny;
-    bool inside = window_to_native(mx, my, &nx, &ny);
-    ctl.gun[0].valid = true;
-    ctl.gun[0].x = clampd(nx, xmin, xmax);
-    ctl.gun[0].y = clampd(ny, ymin, ymax);
-    ctl.gun[0].trigger = !blocked && (((mb & SDL_BUTTON_LMASK) && (inside || cfg.fullscreen)) || action_down(ks, A_P1_FIRE));
-
-    { static int lmx = -1, lmy = -1; if (mx != lmx || my != lmy) { if (lmx >= 0) dev_mouse_moved(); lmx = mx; lmy = my; } }
-    /* P2 gun: keyboard aiming by default */
+    /* without a gun, Wild aims with the keyboard */
     static double p2x = 200, p2y = 120;
     if (!blocked) {
         double sp = 220 * dt;
@@ -831,32 +839,14 @@ static void gather_input(double dt)
         if (action_down(ks, A_P2_UP)) p2y -= sp;
         if (action_down(ks, A_P2_DOWN)) p2y += sp;
     }
-    p2x = clampd(p2x, xmin, xmax); p2y = clampd(p2y, ymin, ymax);
-    ctl.gun[1].valid = true; ctl.gun[1].x = p2x; ctl.gun[1].y = p2y;
-    ctl.gun[1].trigger = !blocked && action_down(ks, A_P2_FIRE);
+    if (gun[WILD].aims) { p2x = gun[WILD].x; p2y = gun[WILD].y; }
+    p2x = clampd(p2x, v.xmin, v.xmax); p2y = clampd(p2y, v.ymin, v.ymax);
+    ctl.gun[1].x = p2x; ctl.gun[1].y = p2y;
+    ctl.gun[1].trigger = !blocked && (gun[WILD].trigger || action_down(ks, A_P2_FIRE));
 
-    /* controllers and racing wheel */
-    dev_apply(&ctl, dt, blocked || wiz_active(), ymin, ymax);
-
-#ifdef _WIN32
-    /* two Sinden guns: each one is its own absolute-positioning device */
-    if (cfg.gun_mode == 1) {
-        for (int p = 0; p < 2; p++) {
-            int sx, sy; bool trig;
-            if (rawgun_get(p, &sx, &sy, &trig)) {
-                POINT pt = { sx, sy };
-                SDL_SysWMinfo info; SDL_VERSION(&info.version);
-                if (SDL_GetWindowWMInfo(win, &info)) ScreenToClient(info.info.win.window, &pt);
-                double gx, gy;
-                window_to_native(pt.x, pt.y, &gx, &gy);
-                ctl.gun[p].x = clampd(gx, xmin, xmax);
-                ctl.gun[p].y = clampd(gy, ymin, ymax);
-                ctl.gun[p].trigger = !blocked && ((trig && !held_mouse) || (p == 1 && action_down(ks, A_P2_FIRE)));
-                if (p == 0) ctl.gun[0].trigger = ctl.gun[0].trigger || (!blocked && action_down(ks, A_P1_FIRE));
-            }
-        }
-    }
-#endif
+    /* controllers and racing wheel.  A stick aims until the player's gun or mouse is moved again */
+    for (int p = 0; p < 2; p++) if (gun[p].moved) dev_mouse_moved(p);
+    dev_apply(&ctl, dt, blocked || wiz_active(), (int)v.ymin, (int)v.ymax);
 }
 
 static void test_mode_key(SDL_Scancode sc)
@@ -957,7 +947,9 @@ static void present(void)
 static void SDLCALL win_msg_hook(void *ud, void *hwnd, unsigned int msg, Uint64 wp, Sint64 lp)
 {
     (void)ud;
-    if (msg == WM_INPUT) rawgun_message(hwnd, msg, wp, lp);
+    (void)hwnd;
+    if (msg == WM_INPUT || msg == WM_INPUT_DEVICE_CHANGE) rawgun_message(msg, wp, lp);
+    if (msg == WM_NCLBUTTONDOWN || msg == WM_NCRBUTTONDOWN) guns_let_go();      /* while the window is moved by its frame, Windows keeps the messages for itself */
 }
 #endif
 
@@ -1051,6 +1043,7 @@ int main(int argc, char **argv)
     if (cfg.fullscreen) set_fullscreen(1);
     { SDL_Event ev; while (SDL_PollEvent(&ev)) {} }
     update_auto_scale(); ensure_texture();      /* the change to fullscreen was among the events just dropped */
+    compute_game_rect();                        /* the first aim is taken before the first picture is drawn */
 
     SDL_DisplayMode dm; int refresh = 60;
     if (SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(win), &dm) == 0 && dm.refresh_rate) refresh = dm.refresh_rate;
@@ -1067,8 +1060,8 @@ int main(int argc, char **argv)
             switch (e.type) {
             case SDL_QUIT: quit = true; break;
             case SDL_WINDOWEVENT:
-                if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focused = true;
-                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) focused = false;
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { focused = true; guns_front(true); rawgun_look(); }
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) { focused = false; guns_front(false); }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { update_auto_scale(); ensure_texture(); }
                 break;
             case SDL_JOYDEVICEADDED:
@@ -1114,6 +1107,7 @@ int main(int argc, char **argv)
         }
 
         menu_pad();
+        keep_pointer();
         sync_hdr();
         if (quit && use_gl && (!glctx || lwgl_lost())) break;
         if (use_gl && !glctx) {                         /* the graphics driver is still restarting */

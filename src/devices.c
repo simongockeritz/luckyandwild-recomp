@@ -168,7 +168,7 @@ static void pad_aim(int p, double dx, double dy, double dt, int ymin, int ymax, 
     if (a->used) { gun->x = clampd(a->x, -side, LW_VIS_W - 1 + side); gun->y = clampd(a->y, ymin, ymax); gun->valid = true; }
 }
 
-void dev_mouse_moved(void) { aim[0].used = false; }
+void dev_mouse_moved(int player) { aim[player].used = false; }
 
 /* ---------------- wheel ---------------- */
 static double axis_norm(int v) { return v / 32767.0; }

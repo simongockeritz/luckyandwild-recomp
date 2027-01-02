@@ -6,6 +6,7 @@
  * (main.c), and so is what LuckyWild.ini calls it.
  */
 #include "front.h"
+#include "guns.h"
 #include "devices.h"
 #include "hdr.h"
 #include "shader.h"
@@ -56,7 +57,6 @@ static bool takes_hd(void) { return !no_shader() && !shd_arcade_only(the_shader(
 static bool has_curve(void) { return shd_has_curve(the_shader()); }
 static bool has_hdr(void) { return cfg.hdr != HDR_OFF; }
 static bool with_vsync(void) { return cfg.fps_cap == 0; }
-static bool two_guns(void) { return cfg.gun_mode == 1; }
 static bool stick_moves(void) { return dcfg.aim_mode == 0; }
 static bool has_wheel(void) { return dcfg.wheel_guid[0] != 0; }
 
@@ -94,11 +94,20 @@ static void set_up_wheel(void) { menu_show(false); wiz_start(); }
 static void remove_wheel(void) { wiz_clear(); settings_changed(&cfg); osd("Racing wheel setup removed"); }
 static const char *wheel_name(void) { return has_wheel() ? form("%.30s%s", dcfg.wheel_name, dev_wheel_connected() ? "" : " - not connected") : "Not set up"; }
 
-/* The guns are told apart by who pulls the trigger first.  Until both have, that is no click in the menu */
-static Uint32 assigning;                /* until when, or 0 */
-static bool has_gun(int player) { int x, y; bool trigger; return rawgun_get(player, &x, &y, &trigger) != 0; }
-static void assign_guns(void) { rawgun_reset_assignments(); assigning = SDL_GetTicks() + 15000; }
-static const char *guns(void) { return !assigning ? form("%d found", rawgun_count()) : has_gun(0) ? "Now pull Wild's trigger" : "Pull Lucky's trigger"; }
+/* A page of its own (draw_guns): all guns and mice, and there the players pick theirs by pulling the trigger */
+static bool gun_test;
+bool menu_gun_test(void) { return menu_open && gun_test; }
+static void show_guns(bool on) { gun_test = on; if (!on) guns_pick_end(); settings_changed(&cfg); }
+static void open_guns(void) { show_guns(true); }
+static void forget_guns(void) { guns_forget(); settings_changed(&cfg); osd("No guns are picked now: the Windows pointer aims for Lucky"); }
+static const char *guns_text(void)
+{
+    static const char *const who[2] = { "Lucky", "Wild" }; char s[100] = "";
+    if (guns_has(LUCKY) && guns_has(WILD)) return "Lucky and Wild picked";
+    if (guns_picked(LUCKY) && guns_picked(WILD) && !guns_has(LUCKY) && !guns_has(WILD)) return "Neither is plugged in";
+    for (int p = 0; p < 2; p++) if (guns_picked(p)) { size_t n = strlen(s); snprintf(s + n, sizeof s - n, "%s%s %s", n ? ", " : "", who[p], guns_has(p) ? "picked" : "not plugged in"); }
+    return s[0] ? form("%s", s) : "No guns picked";
+}
 
 static const char *no_scores(void) { return "High scores are not saved once a cheat has been on, until the next start."; }
 
@@ -134,8 +143,7 @@ static const option options[] = {
 { AUDIO, NULL, "Volume", "How loud the game is.", &cfg.volume, "0 to 100%", .high = 100, .step = 10, .format = "%.0f%%" },
 { AUDIO, NULL, "Mute in the background", "No sound while another window is in front.", &cfg.mute_unfocused, "Off|On" },
 
-{ CONTROLS, "LIGHT GUNS AND MOUSE", "Gun mode", "With two Sinden guns, each one is its own player.", &cfg.gun_mode, "Mouse / one Sinden gun|Two Sinden guns" },
-{ CONTROLS, "LIGHT GUNS AND MOUSE", "Assign Sinden guns", "Enter, then pull Lucky's trigger first and Wild's second.", .enter = assign_guns, .more = guns, .shown = two_guns },
+{ CONTROLS, "LIGHT GUNS AND MOUSE", "Gun test", "Enter shows every gun and mouse, where it points and what is pressed. There you also pick a gun for each player.", .enter = open_guns, .left = forget_guns, .choices = "Left: forgets both", .more = guns_text },
 { CONTROLS, "LIGHT GUNS AND MOUSE", "Sinden border", "The white frame that Sinden guns need to find the screen.", &cfg.sinden_border, "Off|Thin|Medium|Thick", .values = (const int[]){ 0, 10, 20, 35 } },
 { CONTROLS, "LIGHT GUNS AND MOUSE", "Crosshairs", "Hide them to aim with the gun alone, as on the real machine.", &cfg.hide_crosshair, "Shown|Hidden (light gun)" },
 { CONTROLS, "LIGHT GUNS AND MOUSE", "Windows cursor", "The mouse pointer while you play.", &cfg.show_cursor, "Hidden|Shown" },
@@ -284,18 +292,25 @@ static void reset_all(void)
 /* ================================================================== */
 /* keyboard, mouse, controller                                          */
 /* ================================================================== */
-static void forget(void) { sure = false; assigning = 0; }       /* anything else was pressed */
+static void forget(void) { sure = false; }       /* anything else was pressed */
 
 void menu_show(bool on)
 {
+    if (gun_test) show_guns(false);
     menu_open = on; forget(); go_to(AT_OPTIONS); shader_at = the_shader();
     menu_changed();
 }
 
+static void leave_guns(void) { if (guns_picking() >= 0) { guns_pick_end(); settings_changed(&cfg); } else show_guns(false); }      /* one step back */
+
 bool menu_key(const SDL_KeyboardEvent *e)
 {
-    SDL_Keycode k = e->keysym.sym; bool asked = sure, shift = e->keysym.mod & KMOD_SHIFT;
-    if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) { assigning = 0; if (!e->repeat) enter(); return true; }
+    SDL_Keycode k = e->keysym.sym; bool asked = sure, shift = e->keysym.mod & KMOD_SHIFT, go = k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE;
+    if (gun_test) {
+        if (e->repeat) {} else if (go) guns_pick(); else if (k == SDLK_ESCAPE) leave_guns(); else if (k == SDLK_F1) menu_show(false);
+        return true;
+    }
+    if (go) { if (!e->repeat) enter(); return true; }
     forget();
     switch (k) {
     case SDLK_UP: up_down(-1); return true;
@@ -324,7 +339,8 @@ void menu_pad(void)
     if (fresh & MI_MENU) { menu_show(!menu_open); return; }
     if (!menu_open) return;
     bool asked = sure;
-    if (fresh & MI_ENTER) { assigning = 0; enter(); return; }
+    if (gun_test) { if (fresh & MI_ENTER) guns_pick(); else if (fresh & MI_BACK) leave_guns(); return; }
+    if (fresh & MI_ENTER) { enter(); return; }
     forget();
     if (fresh & MI_BACK) { if (!asked) menu_show(false); return; }
     if (fresh & (MI_PAGE_BACK | MI_PAGE_ON)) { turn_page(fresh & MI_PAGE_BACK ? -1 : 1); go_to(AT_OPTIONS); }
@@ -339,7 +355,7 @@ static struct { SDL_Rect r; int what, i; } spots[COMMANDS + PAGES + OPTIONS + 2]
 void menu_click(int x, int y)
 {
     SDL_Point p = { x, y }; int k = nspots - 1; bool asked = sure;
-    if (assigning) return;
+    if (gun_test) return;       /* there the triggers are tried */
     while (k >= 0 && !SDL_PointInRect(&p, &spots[k].r)) k--;
     sure = false;
     if (k < 0) return;
@@ -357,7 +373,7 @@ void menu_click(int x, int y)
     }
 }
 
-void menu_scroll(int notches) { top += 3 * notches; follow = false; }      /* menu_draw keeps it within the list */
+void menu_scroll(int notches) { if (gun_test) return; top += 3 * notches; follow = false; }      /* menu_draw keeps it within the list */
 
 /* ================================================================== */
 /* drawing                                                              */
@@ -449,7 +465,7 @@ static void draw_option(int i, int y, int right)
     put(EDGE, y + 2, here ? WHITE : GREY, name); put(end - w, y + 2, here ? WHITE : LIGHT, value);
     if (!here) return;
     /* the arrows.  They can be clicked with some room around them: the left one moves with the length of the value, and light guns shake */
-    if (!o->enter || o->left) { put(end - w - 2 * CHAR, y + 2, YELLOW, "<"); spot(end - w - 7 * CHAR, y, 7 * CHAR + near, ROW, ON_LEFT, i); }
+    if (!o->enter || o->left) { put(end - w - 2 * CHAR, y + 2, YELLOW, "<"); spot(end - w - 7 * CHAR, y, 7 * CHAR + (o->enter == open_guns ? 0 : near), ROW, ON_LEFT, i); }      /* the guns are not to be forgotten by a click on their names */
     if (!o->enter) { put(end + CHAR, y + 2, YELLOW, ">"); spot(end - near, y, right - end + near, ROW, ON_RIGHT, i); }
 }
 
@@ -507,20 +523,86 @@ static int draw_head(int w, int cols, bool low)
     return y + high;
 }
 
+/* ---- the Gun test ---- */
+static const char *const player_names[2] = { "Lucky", "Wild" };
+static u32 colour_of(int player) { return player == LUCKY ? 0x40dcff : player == WILD ? 0xffa030 : LIGHT; }
+
+/* where gun number k points: over everything, on the whole window */
+static void draw_mark(const gun_info *g, int k)
+{
+    double gx = g->x, gy = g->y; int w, h; u32 c = 0xff000000 | colour_of(g->player);
+    on_screen(&gx, &gy); out_size(&w, &h);
+    if (!g->placed || gx < 0 || gy < 0 || gx >= w || gy >= h) return;
+    int x = (int)gx - S / 2, y = (int)gy - S / 2, size = g->down & GUN_TRIGGER ? 7 * S : S;
+    fill_rect(x - 11 * S, y, 8 * S, S, c); fill_rect(x + 4 * S, y, 8 * S, S, c); fill_rect(x, y - 11 * S, S, 8 * S, c); fill_rect(x, y + 4 * S, S, 8 * S, c);
+    fill_rect(x - (size - S) / 2, y - (size - S) / 2, size, size, c);
+    int lx = x + 6 * S, ly = y - 22 * S; const char *n = form("%d", k); int lw = ((int)strlen(n) * CHAR + 4) * S;
+    if (lx + lw > w) lx = x - 6 * S - lw;
+    if (ly < 0) ly = y + 6 * S;
+    fill_rect(lx, ly, lw, 16 * S, c); draw_text(lx + 2 * S, ly, S, 0x0b0b0d, n);
+}
+
+static void draw_gun(const gun_info *g, int k, int y, int w, int cols)
+{
+    static const char *const buttons[] = { "Trigger", "Right", "Middle", "4", "5" };
+    int right = w - EDGE, x = EDGE + 3 * CHAR; char s[200]; const char *who = g->player < 0 ? "nobody's" : player_names[g->player], *kind = g->gun ? "light gun" : "mouse";
+    fill(EDGE - 2, y, 2 * CHAR + 4, LINE, 0xff000000 | colour_of(g->player)); put(EDGE + (k < 10 ? 4 : 0), y + 1, 0x0b0b0d, form("%d", k));
+    snprintf(s, sizeof s, "%s", g->name); cut(s, cols - 3 - 22); put(x, y + 1, WHITE, s);
+    put(right - (int)strlen(who) * CHAR, y + 1, colour_of(g->player), who); put(right - (10 + (int)strlen(kind)) * CHAR, y + 1, GREY, kind);
+    for (int b = 0; b < 5; b++) {
+        int n = (int)strlen(buttons[b]); bool lit = g->down >> b & 1;
+        if (x + n * CHAR + 4 >= w) break;
+        fill(x - 4, y + ROW + 1, n * CHAR + 8, LINE, lit ? 0xff000000 | YELLOW : 0xff2c2c34); put(x, y + ROW + 2, lit ? 0x0b0b0d : GREY, buttons[b]);
+        x += n * CHAR + 14;
+    }
+    snprintf(s, sizeof s, "%s%s%s", g->past ? "past the edge" : "", g->past && g->usb[0] ? "   " : "", g->usb); cut(s, (right - x) / CHAR);
+    put(right - (int)strlen(s) * CHAR, y + ROW + 2, g->past ? 0xffffcc : GREY, s);
+}
+
+static void draw_guns(int w, int h, int cols, bool low)
+{
+    rawgun_names();
+    gun_info g[16]; int n = guns_list(g, 16), asked = guns_picking(), y = low ? 3 : 12, bottom = h - (low ? 4 : 30), high = low ? ROW : 27, k = 0;
+    if (guns_new()) settings_changed(&cfg);         /* both have been picked */
+    put(EDGE, y, YELLOW, "GUN TEST");
+    y += low ? 18 : 26;
+    const char *say = asked == LUCKY ? "Pull Lucky's trigger" : asked == WILD ? "Pull Wild's trigger" : "Move every gun or mouse, and pull its trigger"; char s[120];
+    if (asked >= 0) fill(EDGE, y, w - 2 * EDGE, high, 0xff000000 | YELLOW);
+    snprintf(s, sizeof s, "%s", say); cut(s, cols - 2); put(EDGE + (asked >= 0 ? 2 * CHAR : 0), y + (high - 15) / 2, asked >= 0 ? 0x0b0b0d : LIGHT, s);
+    y += high; fill(0, y, w, 1, 0xff000000 | YELLOW); y += low ? 4 : 11;
+    if (!n) y = paragraph(EDGE, y, cols, bottom, 0xffffcc, "No gun or mouse so far. Each one comes into this list with its first movement or shot.") + 8;
+    for (; k < n && y + 2 * ROW <= bottom; k++, y += 2 * ROW + 8) draw_gun(&g[k], k + 1, y, w, cols);
+    if (k < n) put(w - EDGE - 7 * CHAR, low ? 3 : 12, YELLOW, form("%d more", n - k));
+    for (int p = 0; p < 2; p++) if (guns_picked(p) && !guns_has(p) && y + ROW <= bottom) {
+        snprintf(s, sizeof s, "%s", guns_picked(p)); cut(s, cols - 3 - 26); put(EDGE + 3 * CHAR, y + 1, GREY, s);
+        put(w - EDGE - (int)strlen(player_names[p]) * CHAR, y + 1, colour_of(p), player_names[p]); put(w - EDGE - 24 * CHAR, y + 1, RED, "not plugged in"); y += ROW + 8;
+    }
+    if (!low) {
+        const char *now = osd_now(), *keys = asked == LUCKY ? "Esc: all stays as it was" : asked == WILD ? "Esc: only Lucky has a gun" : "Enter choose a gun for each player   Esc back", *pad = "Controller: A, B";
+        fill(1, bottom, w - 2, 1, 0xff5c4a14); snprintf(s, sizeof s, "%s", now ? now : keys); cut(s, cols); put(EDGE, h - 22, now ? 0xffffaa : BLUE, s);
+        if (!now && cols >= (int)(strlen(s) + strlen(pad)) + 3) put(w - EDGE - (int)strlen(pad) * CHAR, h - 22, BLUE, pad);
+    }
+    for (k = 0; k < n; k++) draw_mark(&g[k], k + 1);
+}
+
+static void draw_frame(int w, int h)
+{
+    fill(0, 0, w, 1, 0xff000000 | YELLOW); fill(0, h - 1, w, 1, 0xff000000 | YELLOW); fill(0, 1, 1, h - 2, 0xff000000 | YELLOW); fill(w - 1, 1, 1, h - 2, 0xff000000 | YELLOW);
+}
+
 void menu_draw(void)
 {
     SDL_Rect a = menu_area();
     shader_at = the_shader(); nspots = 0;
     if (a.w < 200 || a.h < 150) return;         /* minimized */
-    if (assigning && SDL_TICKS_PASSED(SDL_GetTicks(), assigning)) assigning = 0;
-    if (assigning && has_gun(0) && has_gun(1) && !(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK)) { assigning = 0; osd("Both guns are assigned"); }
     /* the largest text with which it all fits.  If that leaves no room at the side, the explanation goes below the list */
     for (S = a.h / 500; S > 1 && a.w / S < 560; S--) {}
     if (S < 1) S = 1;
     int aw = a.w / S, ah = a.h / S, w = SDL_min(aw - (aw > 880 ? 36 : 8), 924), h = SDL_min(ah - (ah >= 540 ? 40 : 8), 500), cols = (w - 2 * EDGE) / CHAR;
     bool wide = w >= 842, low = h < 300;
     X = a.x + (a.w - w * S) / 2; Y = a.y + (a.h - h * S) / 2;
-    fill(0, 0, w, h, behind_text(0xf0));
+    fill(0, 0, w, h, behind_text(0xf0)); draw_frame(w, h);
+    if (gun_test) { draw_guns(w, h, cols, low); return; }
     int y = draw_head(w, cols, low), bottom = h - (low ? 4 : 30);
     fill(0, y, w, 1, 0xff000000 | YELLOW);
     y += low ? 4 : 11;
@@ -532,13 +614,13 @@ void menu_draw(void)
     } else {
         int side = bottom - SDL_clamp((bottom - y) * 2 / 5, 3 * LINE + 6, 170);
         draw_list(y, side - 2, w - EDGE);
-        fill(0, side, w, 1, 0xff5c4a14);
+        fill(1, side, w - 2, 1, 0xff5c4a14);
         draw_about(EDGE, side + 6, cols, bottom, false);
     }
     if (!low) {
         static const char *const keys[] = { "Up/Down choose   Left/Right change   Tab next page   F1/Esc close", "Left/Right change   F1/Esc close", "F1/Esc close" }, pad[] = "Controller: LB/RB, D-pad, A, B";
         const char *now = osd_now(); int k = 0;
-        fill(0, bottom, w, 1, 0xff5c4a14);
+        fill(1, bottom, w - 2, 1, 0xff5c4a14);
         if (now) { char line[256]; snprintf(line, sizeof line, "%s", now); cut(line, cols); put(EDGE, h - 22, 0xffffaa, line); }
         else {
             while (k < 2 && (int)strlen(keys[k]) > cols) k++;
@@ -546,5 +628,4 @@ void menu_draw(void)
             if (!k && cols >= (int)(strlen(keys[0]) + strlen(pad)) + 3) put(w - EDGE - (int)strlen(pad) * CHAR, h - 22, BLUE, pad);
         }
     }
-    fill(0, 0, w, 1, 0xff000000 | YELLOW); fill(0, h - 1, w, 1, 0xff000000 | YELLOW); fill(0, 1, 1, h - 2, 0xff000000 | YELLOW); fill(w - 1, 1, 1, h - 2, 0xff000000 | YELLOW);
 }

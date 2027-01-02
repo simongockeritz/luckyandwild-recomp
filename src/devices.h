@@ -29,7 +29,7 @@ extern dev_settings dcfg;
 void dev_init(void);
 void dev_event(const SDL_Event *e, void (*osd)(const char *, ...));
 void dev_apply(lw_controls *c, double dt, bool blocked, int ymin, int ymax);
-void dev_mouse_moved(void);
+void dev_mouse_moved(int player);     /* or a light gun: the controller no longer aims for this player */
 /* for the options menu: what is down now on any controller */
 enum { MI_UP = 1, MI_DOWN = 2, MI_LEFT = 4, MI_RIGHT = 8, MI_ENTER = 16, MI_BACK = 32, MI_PAGE_BACK = 64, MI_PAGE_ON = 128, MI_MENU = 256 };
 unsigned dev_menu_input(void);

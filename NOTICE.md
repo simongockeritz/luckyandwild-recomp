@@ -15,6 +15,10 @@ This project stands on other people's work. Please keep these notices with any c
 The F1 menu with its tabs and the HDR options are modelled on those of GunRun by deaconblue5
 (github.com/deaconblue5/GunRun, GPL-3.0). None of its code is used here.
 
+The light guns and the Gun test are modelled on those of NicoEngine and LostWorldNative by snicolast
+(github.com/snicolast, MIT License with Additional Terms, which do not allow compiled builds to be passed on). None of
+their code is used here.
+
 SDL2 (libsdl.org, zlib licence: `third_party/LICENSE-SDL2.txt`) and the w64devkit compiler
 (github.com/skeeto/w64devkit, public domain and free licences) are not part of this project. The build
 downloads them if they are missing.

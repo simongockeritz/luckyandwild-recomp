@@ -57,18 +57,18 @@ scratch. If something goes wrong, the window stays open and says what to do. Mor
 
 ## Controls
 
-| | Keyboard | Mouse / Sinden | Controller | Racing wheel |
+| | Keyboard | Mouse / light gun | Controller | Racing wheel |
 |---|---|---|---|---|
 | Steer | Left / Right or A / D | | Left stick or D-pad | Wheel |
-| Gas | Up or W | | Left trigger | Gas pedal |
+| Gas | Up or W | Right button | Left trigger | Gas pedal |
 | Brake | Down or S | | B or left bumper | Brake pedal |
 | Aim | | Mouse / gun | Right stick | (mouse or gun) |
 | Fire | Space | Left button / trigger | Right trigger | |
 | Coin | 5 or C | | Back | (button of your choice) |
-| Start | 1 or Enter | | Start | (button of your choice) |
+| Start | 1 or Enter | Middle button | Start | (button of your choice) |
 
 Player 2 (Wild): I J K L aim, Right Ctrl fires, 2 starts, 6 inserts a coin; or a second controller, or a
-second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on the first run).
+second [light gun](#light-guns). Keyboard keys can be changed in `controls.ini` (created on the first run).
 
 | Key | Does |
 |---|---|
@@ -81,12 +81,6 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 | F6 | Next save state slot (Shift+F6: previous), 9 slots |
 | Esc | Quit |
 
-**Sinden lightgun:** in F1 > Controls turn on **Sinden border**. One gun works as a mouse. For two guns set **Gun mode**
-to "Two Sinden guns", press Enter on **Assign Sinden guns**, then pull Lucky's trigger first and Wild's second.
-
-Set **Crosshairs** to Hidden if you'd rather aim with the light gun alone, as on a real cabinet. On the page Display, leave
-**Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
-
 **Racing wheel:** F1 > Controls > **Wheel**, press Enter and follow the steps (turn the wheel, press each pedal).
 Separate, combined and reversed pedals all work; **Sensitivity** adjusts the steering for 900 degree wheels.
 Wheels with force feedback get a centring spring and a jolt on crashes and explosions (**Force feedback**).
@@ -94,6 +88,38 @@ Wheels with force feedback get a centring spring and a jolt on crashes and explo
 **Controllers:** F1 > Controls > **Buttons**, press Enter and press the button you want for gas, brake, fire,
 start and coin (triggers work too); Left on that line puts the defaults back. **Rumble** (Off, Light,
 Strong) kicks on every shot and rumbles with crashes and explosions.
+
+## Light guns
+
+Every light gun that Windows sees as a mouse works, such as Sinden and GUN4IR. In fullscreen, one gun needs no setup: like the mouse,
+it aims for Lucky. If you play in a window, pick it in the Gun test too (Enter twice, pull its trigger, Esc), or a shot beside the window
+goes to Windows and not to the game.
+
+**Two guns:** go to F1 > Controls > **Gun test** and press Enter twice, then pull Lucky's trigger first and Wild's second. From then on
+each gun is its own player. The game remembers both, also after a restart or in another USB port. Only if they are of the same model and
+you move both to other ports, you have to pick them again. While one of them isn't plugged in,
+its player has the mouse, keyboard or controller. Two ordinary mice work as two guns as well. Left on that line of the menu forgets both.
+
+The Gun test also shows every gun and mouse that has sent something: its name, whose it is, which buttons are pressed, and with a
+numbered mark where it points.
+
+| Button | Does |
+|---|---|
+| Left: the trigger | Fires |
+| Right | Gas, on Lucky's gun and on a mouse |
+| Middle | Start, for the player of that gun |
+
+This game has no reload. A gun that is fired past the edge of the screen goes on firing where its crosshair was last. Set **Crosshairs**
+to Hidden if you'd rather aim with the gun alone, as on a real cabinet. On the page Display, leave **Screen curve** off and don't use the
+shader CRT Newpixie: both move the picture, so the gun would miss.
+
+- **GUN4IR:** leave the gun on its default settings, also when the game runs in 4:3, and leave **Sinden border** off. If it is right in
+  the middle of the screen but off at the sides, its own 4:3 mode is on. The pedal and button A are the gas, and Select is the coin. The
+  Start buttons of both guns send the key 1, which is Lucky's Start. So Wild starts with button B: it sends the middle button. Two guns have
+  to be set up as player 1 and player 2, or the game may mix them up.
+  **This has not been tried with a real GUN4IR yet.** If you have one, please open an issue and tell how it works, with a screenshot of
+  the Gun test.
+- **Sinden:** turn on **Sinden border**, on the same page of the menu.
 
 ## The options menu
 
@@ -106,8 +132,8 @@ list you read what the chosen one does. An option that would do nothing with you
 - **Controller:** Guide, or Back and Start together, opens and closes it. D-pad or left stick, A for Enter, B back, LB and RB
   turn the page.
 
-F1 > System > **Reset all options** puts everything back to where it was at first. Saves, high scores, controller buttons and the
-wheel's setup stay.
+F1 > System > **Reset all options** puts everything back to where it was at first. Saves, high scores, controller buttons, the
+picked guns and the wheel's setup stay.
 
 ## Game options
 
@@ -226,8 +252,9 @@ neither are the white flashes at every hit and when the windscreen breaks.
   microcontroller (an M37450) that reads the wheel, pedals and guns.
 - **HDR.** OpenGL alone has no dependable way to show HDR on Windows. So it draws into a texture of 16-bit floating point numbers that it shares with
   Direct3D 11, and that shows the picture as HDR10 (`src/hdr.c`).
-- **Guns.** The cabinet's guns are potentiometers. To put the crosshair exactly under your mouse or Sinden
-  cursor, the port runs the game's own calibration formula backwards.
+- **Guns.** The cabinet's guns are potentiometers. To put the crosshair exactly where your mouse or light gun
+  points, the port runs the game's own calibration formula backwards. Windows' Raw Input tells several guns and mice apart
+  (`src/rawgun_win.c`); whose gun is which, and what it does, is decided in `src/guns.c`.
 - **Checked against MAME.** In attract mode the picture matches MAME 0.264 pixel for pixel at the frames
   compared over the first ~70 seconds, apart from a few hundred pixels of sprites in some driving scenes. After
   that the two drift apart, because the board's key chip returns random numbers.
@@ -242,13 +269,14 @@ neither are the white flashes at every hit and when the windscreen breaks.
 | `tools/recomp68k.py` | The static recompiler |
 | `tools/build.py`, `Build Lucky and Wild.bat` | The build |
 | `third_party/` | Musashi, ymfm, miniz, the header of librashader, and their licences |
+| `tests/guns_test.c` | Tries the rules for light guns with made-up guns |
 | `docs/` | Building and screenshots |
 
 ## Known limits
 
 - Windows only for now.
-- The two-gun Sinden mode and racing wheels were tested with simulated devices; one Sinden gun and
-  controllers were tested on real hardware. Rumble and force feedback haven't been tried on real devices yet.
+- Two light guns and racing wheels were tested with simulated devices; one Sinden gun and
+  controllers were tested on real hardware. GUN4IR, rumble and force feedback haven't been tried on real devices yet.
 - Save states are tied to the build: after an update, older states may be refused (the game says so).
 - HDR was tested on 4K monitors with a peak of about 600 nits and an NVIDIA graphics card. AMD and Intel have not been tried.
 - Sprite word 7, which Lucky & Wild sets on most sprites, isn't emulated (MAME doesn't know what it does
@@ -262,7 +290,8 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 
 LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them, this fork would not exist without it; to MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
 for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; deaconblue5 for [GunRun](https://github.com/deaconblue5/GunRun), whose menu
-and HDR options were the model for the ones here; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
+and HDR options were the model for the ones here; snicolast for [NicoEngine](https://github.com/snicolast/NicoEngine) and
+[LostWorldNative](https://github.com/snicolast/LostWorldNative), whose light guns and Gun test were the model for the ones here; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
 

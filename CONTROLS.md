@@ -14,13 +14,20 @@ The wheel turns gradually while a key is held and re-centres when you let go. F1
 ## Shooting
 | Action | Control |
 |---|---|
-| Aim (Lucky, player 1) | Mouse, or a Sinden gun in mouse mode |
-| Fire | Left mouse button (or Space) |
-| Player 2 (Wild) aim / fire | I J K L to aim, Right Ctrl to fire, or a second Sinden gun |
+| Aim (Lucky, player 1) | Mouse or light gun |
+| Fire | Left mouse button, trigger (or Space) |
+| Gas | Right mouse button, pedal of a light gun |
+| Start | Middle mouse button |
+| Player 2 (Wild) aim / fire | I J K L to aim, Right Ctrl to fire, or a second light gun |
 
 The game's own crosshair is drawn exactly where the mouse points; the Windows cursor is hidden. To play like a real cabinet, set F1 > Controls > **Crosshairs** to Hidden.
 
-**Sinden guns:** in F1 > Controls, turn on **Sinden border**. For one gun, leave **Gun mode** on "Mouse / one Sinden gun". For two guns, set it to "Two Sinden guns", press Enter on **Assign Sinden guns**, then pull Lucky's trigger first and Wild's second. On the page Display, leave **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
+**Light guns:** every gun that Windows sees as a mouse works. In fullscreen, one gun needs no setup; in a window, pick it too. For two guns, go to F1 > Controls > **Gun test** and press Enter twice, then pull Lucky's trigger first and Wild's second. If you have only one gun, press Esc instead of pulling Wild's. The game remembers them. Left on that line of the menu forgets both. Two ordinary mice work as well. While guns are picked, the Windows pointer stays inside the window; the menu (F1) lets it out.
+
+On each gun, the middle button is Start for its own player. The right button is the gas, on Lucky's gun and on a mouse. Past the edge of the screen a gun goes on firing where its crosshair was last. On the page Display, leave **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
+
+- **GUN4IR**: leave it on its default settings, also in 4:3, and leave **Sinden border** off. It has not been tried with a real one yet: see the README.
+- **Sinden**: turn on **Sinden border**.
 
 ## Game buttons
 | Action | Key |
@@ -47,7 +54,7 @@ The game's own crosshair is drawn exactly where the mouse points; the Windows cu
 | Open, close | F1 (Esc closes too) | | Guide, or Back and Start together (B closes too) |
 | Choose an option | Up / Down | Click it, the wheel scrolls | D-pad or left stick |
 | Change it | Left / Right | Click its arrows | D-pad or left stick |
-| Start a setup or a command | Enter | Click it (an option: twice) | A |
+| Start a setup, the Gun test or a command | Enter | Click it (an option: twice) | A |
 | Next page, page before | Tab, Shift+Tab | Click the tab | RB, LB |
 
 Up from the first option goes to the tabs, and from there to the commands in the top row: Save state, Load state, Slot, Reset game, Quit. Their keys work in the menu as well.
@@ -99,7 +106,7 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 
 ## F1 > System
 - **Renderer**: GPU (OpenGL, the default) or CPU. Their pictures are almost the same; the README says where they differ. The GPU one takes the work off your processor.
-- **Reset all options**: puts every option back to where it was at first. Saves, high scores, controller buttons and the wheel's setup stay.
+- **Reset all options**: puts every option back to where it was at first. Saves, high scores, controller buttons, the picked guns and the wheel's setup stay.
 
 ## F1 > Cheats
 They work only while you play, and are off again at every start. Once a cheat has been on, high scores are not saved until the next start.

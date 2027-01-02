@@ -14,7 +14,6 @@ typedef struct {
     int volume;             /* 0..100 */
     int mute_unfocused;
     int pause_unfocused;
-    int gun_mode;           /* 0 = mouse, 1 = two Sinden/absolute guns (raw input) */
     int sinden_border;      /* 0 = off, else thickness in tenths of a percent of screen height */
     int show_cursor;
     int drugs_message;
@@ -61,7 +60,9 @@ void next_slot(int dir);
 void game_reset(void);
 void end_game(void);
 
-SDL_Rect menu_area(void);                       /* where the menu may be, in pixels */
+void out_size(int *w, int *h);                  /* the window, in pixels */
+SDL_Rect menu_area(void);                       /* where the menu may be */
+void on_screen(double *x, double *y);           /* from the desktop to these pixels */
 void draw_text(int x, int y, int scale, u32 rgb, const char *s);
 void fill_rect(int x, int y, int w, int h, u32 argb);
 u32 behind_text(u32 alpha);                     /* black that is a little see-through */
@@ -77,17 +78,16 @@ void menu_click(int x, int y);                  /* in pixels */
 void menu_scroll(int notches);
 void menu_pad(void);                            /* in every turn of the main loop, also while the menu is closed */
 void menu_draw(void);
+bool menu_gun_test(void);                       /* the page for the light guns is open */
 
 /* ---- rawgun_win.c ---- */
 #ifdef _WIN32
 void rawgun_init(void *hwnd);
-void rawgun_message(void *hwnd, unsigned msg, Uint64 wp, Sint64 lp);
-int  rawgun_get(int player, int *sx, int *sy, bool *trigger);  /* screen coords; returns 1 if assigned */
-void rawgun_reset_assignments(void);
-int  rawgun_count(void);
+void rawgun_look(void);                         /* what is plugged in may have changed */
+void rawgun_names(void);                        /* for the Gun test */
+void rawgun_message(unsigned msg, unsigned long long wp, long long lp);
 #else
-static inline int  rawgun_get(int player, int *sx, int *sy, bool *trigger) { (void)player; (void)sx; (void)sy; (void)trigger; return 0; }
-static inline void rawgun_reset_assignments(void) {}
-static inline int  rawgun_count(void) { return 0; }
+static inline void rawgun_look(void) {}
+static inline void rawgun_names(void) {}
 #endif
 #endif
