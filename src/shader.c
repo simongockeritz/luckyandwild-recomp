@@ -283,7 +283,7 @@ bool shd_load(int i, bool curved)
         note_loading(shd_id(i));
         bool bad = failed(shd_name(i), p_preset_create_with_options(path, NULL, NULL, &preset))
                 || failed(shd_name(i), p_gl_filter_chain_create(&preset, gl_for_librashader, &opt, &chain));
-        note_loading(NULL);
+        if (!lwgl_lost()) note_loading(NULL);
         tidy();
         if (bad) { chain = NULL; return false; }
         snprintf(loaded, sizeof loaded, "%s", file); snprintf(loaded_id, sizeof loaded_id, "%s", shd_id(i)); pictures = 0;
@@ -308,21 +308,24 @@ static const char *fs_src =
 "  frag = vec4(pow(sum / float(2 * lines), vec3(1.0 / 2.4)), 1.0);\n"
 "}\n";
 
-static GLuint target(GLuint *tex, int *tw, int *th, int w, int h)
+#define GL_RGBA16F 0x881A
+struct picture { GLuint tex; int w, h; GLint format; };
+static struct picture hd, out;          /* for the shader, and from it */
+static GLuint hd_prog, hd_vao, fbo;
+
+static void target(struct picture *p, int w, int h, GLint format)
 {
-    if (*tex && *tw == w && *th == h) return *tex;
-    if (!*tex) glGenTextures(1, tex);
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, *tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (p->tex && p->w == w && p->h == h && p->format == format) return;
+    if (!p->tex) glGenTextures(1, &p->tex);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, p->tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    *tw = w; *th = h;
-    return *tex;
+    p->w = w; p->h = h; p->format = format;
 }
 
 static void draw_into(GLuint tex)
 {
-    static GLuint fbo;
     if (!fbo) glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
@@ -331,32 +334,31 @@ static void draw_into(GLuint tex)
 /* w x h pixels, h a multiple of 224, become w/2 x 224 */
 static GLuint average(GLuint tex, int w, int h)
 {
-    static GLuint prog, vao, out; static int ow, oh;
-    if (!prog) {
+    if (!hd_prog) {
         GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram(); GLint ok = 0;
         glShaderSource(v, 1, &vs_src, NULL); glCompileShader(v); glShaderSource(f, 1, &fs_src, NULL); glCompileShader(f);
         glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p); glGetProgramiv(p, GL_LINK_STATUS, &ok);
         if (!ok) { fail("the HD picture cannot be made"); unload(); return 0; }
-        prog = p; glGenVertexArrays(1, &vao);
+        hd_prog = p; glGenVertexArrays(1, &hd_vao);
     }
-    target(&out, &ow, &oh, w / 2, LW_VIS_H);
-    draw_into(out);
-    glViewport(0, 0, ow, oh); glDisable(GL_BLEND);
-    glUseProgram(prog); glBindVertexArray(vao);
+    target(&hd, w / 2, LW_VIS_H, GL_RGBA8);
+    draw_into(hd.tex);
+    glViewport(0, 0, hd.w, hd.h); glDisable(GL_BLEND);
+    glUseProgram(hd_prog); glBindVertexArray(hd_vao);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);      /* it has one level only, and nothing else can be read then */
-    glUniform1i(glGetUniformLocation(prog, "tex"), 0); glUniform1i(glGetUniformLocation(prog, "lines"), h / LW_VIS_H);
+    glUniform1i(glGetUniformLocation(hd_prog, "tex"), 0); glUniform1i(glGetUniformLocation(hd_prog, "lines"), h / LW_VIS_H);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return out;
+    return hd.tex;
 }
 
-unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y)
+unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, float aspect_y, bool hdr)
 {
-    static GLuint out; static int ow, oh, lw, lh; static float aspect;
+    static int lw, lh; static float aspect; GLint format = hdr ? GL_RGBA16F : GL_RGBA8;
     if (!chain || w < 1 || h < 1) return 0;
-    if (out_w < 1 || out_h < 1) return out;         /* minimised */
-    if (!fresh && !redraw && out && ow == out_w && oh == out_h && aspect == aspect_y) return out;
+    if (out_w < 1 || out_h < 1) return out.tex;     /* minimised */
+    if (!fresh && !redraw && out.tex && out.w == out_w && out.h == out_h && out.format == format && aspect == aspect_y) return out.tex;
 
     if (cur && cur->aspect) set("aspect_y", aspect_y);
     aspect = aspect_y;
@@ -364,13 +366,13 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);      /* see generate() */
     /* some build on the picture before, and the first one is black then.  While the game stands still, as in the menu, no other
        would follow: so after a change they get the same picture a few times */
-    int runs = !pictures || w != lw || h != lh || out_w != ow || out_h != oh ? 4 : 1;
+    int runs = !pictures || w != lw || h != lh || out_w != out.w || out_h != out.h ? 4 : 1;
     lw = w; lh = h;
-    target(&out, &ow, &oh, out_w, out_h);
+    target(&out, out_w, out_h, format);
     bool first = !pictures;
-    if (first) { note_loading(loaded_id); draw_into(out); glClearColor(1, 0, 1, 0.5f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); }      /* no shader leaves this */
+    if (first) { note_loading(loaded_id); draw_into(out.tex); glClearColor(1, 0, 1, 0.5f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0); }      /* no shader leaves this */
 
-    libra_image_gl_t from = { tex, GL_RGBA8, (u32)w, (u32)h }, to = { out, GL_RGBA8, (u32)out_w, (u32)out_h };
+    libra_image_gl_t from = { tex, GL_RGBA8, (u32)w, (u32)h }, to = { out.tex, (u32)format, (u32)out_w, (u32)out_h };
     frame_gl_opt_t opt = { .version = LIBRASHADER_CURRENT_VERSION, .frame_direction = 1, .total_subframes = 1, .current_subframe = 1,
                            .aspect_ratio = (float)out_w / (float)out_h, .frames_per_second = (float)LW_FPS, .frametime_delta = 16, .brightness_nits = 200 };
     bool bad = false;
@@ -378,14 +380,20 @@ unsigned shd_draw(unsigned tex, int w, int h, bool fresh, int out_w, int out_h, 
     if (first && !bad) {
         /* A preset without a single shader, for example with a misspelled first line, draws nothing and reports nothing.
            Reading a pixel also waits until the graphics card has really done it */
-        u8 px[4] = { 0 }; draw_into(out); glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        u8 px[4] = { 0 }; draw_into(out.tex); glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
         if (px[0] == 255 && !px[1] && px[2] == 255 && (px[3] == 127 || px[3] == 128)) bad = !fail("there is no shader in this preset");
     }
-    if (first) note_loading(NULL);
+    if (first && !lwgl_lost()) note_loading(NULL);
     tidy();
     redraw = false;
-    if (bad) unload();
-    return bad ? 0 : out;
+    if (bad && !lwgl_lost()) unload();      /* or all of OpenGL is gone: shd_lost */
+    return bad ? 0 : out.tex;
+}
+
+void shd_lost(bool gone)
+{
+    if (gone) { chain = NULL; loaded[0] = 0; } else unload();
+    hd = out = (struct picture){ 0 }; hd_prog = hd_vao = fbo = 0;
 }
 
 void shd_close(void) { unload(); }

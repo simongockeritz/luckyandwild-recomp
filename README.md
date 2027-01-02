@@ -2,7 +2,7 @@
 
 A static recompilation of Namco's 1993 arcade game **Lucky & Wild** (Namco System 2) for Windows PC.
 The game's 68000 program is translated from your own ROM into C and compiled into a native Windows
-program, with resolution scaling up to 4K, true widescreen, even frame pacing on G-Sync and FreeSync displays, RetroArch Shaders, a GPU or CPU renderer, keyboard, mouse, Sinden lightgun,
+program, with resolution scaling up to 4K, true widescreen, even frame pacing on G-Sync and FreeSync displays, RetroArch Shaders, HDR, a GPU or CPU renderer, keyboard, mouse, Sinden lightgun,
 controller and racing wheel support.
 
 > **Status: playable.** The whole game has been played through in 1 player mode with a Sinden lightgun
@@ -72,7 +72,7 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, renderer, aspect, shaders, frame rate, sound, guns, controllers, wheel...) |
+| F1 | Options menu (resolution, renderer, aspect, shaders, HDR, frame rate, sound, guns, controllers, wheel...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F2 | Service / test mode |
@@ -112,6 +112,7 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
 - **Aspect ratio:** 4:3 like the arcade monitor (default), square pixels, stretch, or 16:9 widescreen, which shows
   more of the scene at the sides while you drive. Sharp or smooth scaling.
 - **Shader:** draws the picture like an old arcade screen or TV, or smooths its pixels. See [Shaders](#shaders).
+- **HDR:** on an HDR screen, explosions and other bright things get brighter than white. See [HDR](#hdr).
 - **Display frame rate:** VSync, 60, 120, 144, unlimited, or one picture per game frame for G-Sync and FreeSync
   displays. The game itself always runs at the arcade's
   60.61 frames per second; **Game speed** chooses between matching your display (smoothest) and exact arcade speed.
@@ -161,6 +162,38 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which not every PC has. If the message
   names `shaders\error.txt`, the details are in there.
 
+## HDR
+
+On an HDR screen, bright things such as explosions and muzzle flashes get brighter than white. Dark parts of the picture stay as
+they are. It works with every shader, both renderers, all frame rate settings, and G-Sync or FreeSync.
+
+To turn it on:
+
+1. Switch HDR on in Windows: press **Windows + Alt + B**, or use Settings > System > Display.
+2. In the game press F1 and set **HDR** to Subtle or Strong.
+3. Set **HDR peak brightness** to what your screen can show. When this line is selected, the bottom of the menu tells you what the
+   screen says about itself. Too high a value does no harm, but the brightest parts then all look the same.
+
+| Option | What it does | At first |
+|---|---|---|
+| HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones brighter too | Off |
+| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less, but at least 400 |
+| HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
+| HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
+| HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
+
+The other four are only there while HDR is not Off. Menu, texts and the Sinden border are never brighter than paper white, and
+neither are the white flashes at every hit and when the windscreen breaks.
+
+- **If HDR cannot work**, you see the normal picture, and the menu says why: it is off in Windows, the screen has no HDR, or there is
+  an error. Your choice stays, and HDR comes back by itself. After errors it tries again less and less often, in the end every five
+  minutes, but at once when the window comes to the front again.
+- If HDR ended the game while it started, or made the graphics driver restart, it may wait until you set it to Off and on again,
+  also after the next start. The menu says so then.
+- It needs Windows 10 or 11 and a graphics driver that lets OpenGL and Direct3D share a picture. It was tested with an NVIDIA
+  graphics card only.
+- With HDR: Off the picture goes to the screen as it always did.
+
 ## How it works
 
 - **The game's code.** Lucky & Wild runs on two Motorola 68000 CPUs. `tools/recomp68k.py` follows the program from
@@ -175,6 +208,8 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
   generator, C355 sprites and C116 palette (renderer in `src/video.c`, and as an OpenGL shader in
   `src/gpu_render.c`), the 6809 sound CPU with the YM2151 (ymfm) and C140 PCM chips, and the C68 I/O
   microcontroller (an M37450) that reads the wheel, pedals and guns.
+- **HDR.** OpenGL alone has no dependable way to show HDR on Windows. So it draws into a texture of 16-bit floating point numbers that it shares with
+  Direct3D 11, and that shows the picture as HDR10 (`src/hdr.c`).
 - **Guns.** The cabinet's guns are potentiometers. To put the crosshair exactly under your mouse or Sinden
   cursor, the port runs the game's own calibration formula backwards.
 - **Checked against MAME.** In attract mode the picture matches MAME 0.264 pixel for pixel at the frames
@@ -199,6 +234,7 @@ They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 - The two-gun Sinden mode and racing wheels were tested with simulated devices; one Sinden gun and
   controllers were tested on real hardware. Rumble and force feedback haven't been tried on real devices yet.
 - Save states are tied to the build: after an update, older states may be refused (the game says so).
+- HDR was tested on 4K monitors with a peak of about 600 nits and an NVIDIA graphics card. AMD and Intel have not been tried.
 - Sprite word 7, which Lucky & Wild sets on most sprites, isn't emulated (MAME doesn't know what it does
   either; it may be sprite-versus-road priority).
 
@@ -209,8 +245,8 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 ## Credit & thank you
 
 LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them, this fork would not exist without it; to MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
-for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; and the SDL and w64devkit
-projects. See [NOTICE.md](NOTICE.md).
+for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; deaconblue5 for [GunRun](https://github.com/deaconblue5/GunRun), whose HDR
+options were the model for the ones here; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
 

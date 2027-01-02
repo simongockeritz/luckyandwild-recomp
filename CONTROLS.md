@@ -33,7 +33,7 @@ The game's own crosshair is drawn exactly where the mouse points; the Windows cu
 ## Program keys
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, aspect, shaders, volume, guns...) |
+| F1 | Options menu (resolution, aspect, shaders, HDR, volume, guns...) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F3 | Reset the game |
@@ -75,6 +75,11 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Shader**: Off (the default) or a RetroArch shader, for example the look of an old arcade screen. The line at the bottom of the menu says what it does. Any `.slangp` you put in the `shaders` folder is in the list too. Needs OpenGL. The README has more.
 - **Shader picture**: Arcade (the game's own picture) or HD (five times as many columns, for finer outlines).
 - **Screen curve**: flat or curved glass, for the CRT shaders. Not for light guns.
+- **HDR**: Off (the default), Subtle or Strong. On an HDR screen, explosions and other bright things get brighter than white. HDR must be on in Windows too (Windows + Alt + B). While it is not Off there are four more options. The README explains them:
+  - **HDR peak brightness**: the brightest your screen can show, in nits.
+  - **HDR paper white**: how bright white is, in nits.
+  - **HDR contrast**: 0 to 10, more makes the dark parts darker.
+  - **HDR wide colours**: stronger colours than the game had.
 - **Renderer**: GPU (OpenGL, the default) or CPU. Their pictures are almost the same; the README says where they differ. The GPU one takes the work off your processor.
 - **Final scaling**: Sharp (nearest, the default) or Smooth.
 - **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144, Unlimited, or Game rate (one picture per game frame, for G-Sync and FreeSync displays). This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
@@ -86,4 +91,5 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - `nvram\luckywld.nv`: the arcade board's saved settings and high scores
 - `states\slot1.lws` ... `slot9.lws`: save states
 - `shaders\error.txt`: why a shader did not work
-- `shaders\loading.txt`: only there while a shader loads. If it is still there at the next start, that shader stays off
+- `shaders\loading.txt`: only there while a shader loads, or if the graphics driver restarted meanwhile. If it is still there at the next start, that shader stays off
+- `hdr_starts.txt`: only there while HDR starts, or after the graphics driver restarted. If it is there at the next start, HDR waits until you set it to Off and on again

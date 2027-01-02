@@ -64,6 +64,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_UNIFORM_BUFFER 0x8A11
 #define GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS 0x8B4D
+#define GL_VENDOR 0x1F00
 #define GL_VERSION 0x1F02
 #define GL_RENDERER 0x1F01
 #define GL_NO_ERROR 0
@@ -112,6 +113,7 @@ typedef ptrdiff_t GLsizeiptr;
  X(void, glBlendFunc, (GLenum, GLenum)) \
  X(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *)) \
  X(void, glFinish, (void)) \
+ X(void, glFlush, (void)) \
  X(GLenum, glGetError, (void)) \
  X(const GLubyte *, glGetString, (GLenum))
 
@@ -164,11 +166,16 @@ LWGL_FUNCS(LWGL_DECL)
 #define glBlendFunc lw_glBlendFunc
 #define glReadPixels lw_glReadPixels
 #define glFinish lw_glFinish
+#define glFlush lw_glFlush
 #define glGetError lw_glGetError
 #define glGetString lw_glGetString
 #endif
 
-/* returns 0 if any function is missing */
-int lwgl_load(void *(*getproc)(const char *name));
+/* returns 0 if any function is missing.  tells: this OpenGL was made so that it tells of a restart of the graphics driver */
+int lwgl_load(void *(*getproc)(const char *name), int tells);
+/* the graphics driver was restarted, and everything in OpenGL is gone.  resetting: it is not over yet */
+int lwgl_lost(void);
+int lwgl_known_lost(void);
+int lwgl_resetting(void);
 
 #endif
