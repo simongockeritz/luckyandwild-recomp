@@ -101,6 +101,11 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Renderer**: GPU (OpenGL, the default) or CPU. Their pictures are almost the same; the README says where they differ. The GPU one takes the work off your processor.
 - **Reset all options**: puts every option back to where it was at first. Saves, high scores, controller buttons and the wheel's setup stay.
 
+## F1 > Cheats
+They work only while you play, and are off again at every start. Once a cheat has been on, high scores are not saved until the next start.
+- **Infinite energy**: you still feel every hit, but the green bar stays full.
+- **Infinite time**: the clock in the mirror stands still, and the stage goes on until you catch the target.
+
 ## Files it creates
 - `LuckyWild.ini`: settings (also changed from the F1 menu)
 - `controls.ini`: keyboard remapping (key names, up to 4 per action)

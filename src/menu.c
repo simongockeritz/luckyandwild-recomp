@@ -18,8 +18,8 @@ int lw_recomp_available(void);
 
 bool menu_open;
 
-enum { GAME, DISPLAY, AUDIO, CONTROLS, SYSTEM, PAGES };
-static const char *const page_names[PAGES] = { "Game", "Display", "Audio", "Controls", "System" };
+enum { GAME, DISPLAY, AUDIO, CONTROLS, SYSTEM, CHEATS, PAGES };
+static const char *const page_names[PAGES] = { "Game", "Display", "Audio", "Controls", "System", "Cheats" };
 
 typedef struct {
     int page; const char *heading, *name, *about;
@@ -100,6 +100,8 @@ static bool has_gun(int player) { int x, y; bool trigger; return rawgun_get(play
 static void assign_guns(void) { rawgun_reset_assignments(); assigning = SDL_GetTicks() + 15000; }
 static const char *guns(void) { return !assigning ? form("%d found", rawgun_count()) : has_gun(0) ? "Now pull Wild's trigger" : "Pull Lucky's trigger"; }
 
+static const char *no_scores(void) { return "High scores are not saved once a cheat has been on, until the next start."; }
+
 static bool sure;                       /* Enter was pressed once */
 static void reset_all(void);
 static const char *enter_again(void) { return sure ? "Enter again" : "Enter"; }
@@ -150,6 +152,9 @@ static const option options[] = {
 { SYSTEM, NULL, "68000 code", "Recompiled is the fast one. Interpreted is for tests.", &lw_recomp_enabled, .words = code_words, .values = (const int[]){ 1, 0 } },
 { SYSTEM, NULL, "Pause in the background", "The game waits while another window is in front.", &cfg.pause_unfocused, "Off|On" },
 { SYSTEM, NULL, "Reset all options", "Puts every option back to where it was at first. Saves and high scores stay. It asks before it does.", .enter = reset_all, .more = enter_again },
+
+{ CHEATS, NULL, "Infinite energy", "You still feel every hit, but the green bar stays full.", &cheat_energy, "Off|On", .trouble = no_scores },
+{ CHEATS, NULL, "Infinite time", "The clock in the mirror stands still. The stage goes on until you catch the target.", &cheat_time, "Off|On", .trouble = no_scores },
 };
 #define OPTIONS (int)(sizeof options / sizeof options[0])
 

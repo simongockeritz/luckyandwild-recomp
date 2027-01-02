@@ -41,6 +41,7 @@ typedef struct {
 extern settings_t cfg;                          /* LuckyWild.ini */
 extern lw_controls ctl;
 extern bool gpu_ok;                             /* the GPU renderer works */
+extern int cheat_energy, cheat_time;            /* they are not in LuckyWild.ini: off at every start */
 /* After a change in the menu: whatever does not follow cfg by itself.  old: cfg as it was before.  It is saved as well */
 void settings_changed(const settings_t *old);
 void menu_changed(void);                        /* the menu has just been opened or closed */

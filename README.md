@@ -97,8 +97,8 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
 
 ## The options menu
 
-F1 opens it, where you left it. The options are on the pages Game, Display, Audio, Controls and System, and next to the list you
-read what the chosen one does. An option that would do nothing with your other settings is not there.
+F1 opens it, where you left it. The options are on the pages Game, Display, Audio, Controls, System and Cheats, and next to the
+list you read what the chosen one does. An option that would do nothing with your other settings is not there.
 
 - **Keyboard:** Up/Down choose, Left/Right change, Enter for what is not a setting. Tab and Shift+Tab turn the page, F1 or Esc
   closes. Up from the first option goes to the tabs, and from there to the commands in the top row.
@@ -114,6 +114,8 @@ wheel's setup stay.
 - **Free play:** a credit is added for you, so Start is all you press. Joining in and continuing work too.
 - **Save states:** F5 saves and F7 loads, in 9 slots (F6 picks the slot); also in the top row of the F1 menu. They're kept in
   the `states` folder.
+- **Cheats:** infinite energy and infinite time, from MAME's list. They are off again at every start, and once one has been on, high
+  scores are not saved until the next start.
 
 ## Picture and sound
 

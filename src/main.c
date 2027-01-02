@@ -288,8 +288,10 @@ static void load_nvram(void)
     if (fread(buf, 1, sizeof buf, f) == sizeof buf) memcpy(machine.nvram, buf, sizeof buf);
     fclose(f);
 }
+static bool cheated;                    /* a cheat has been on since the game was started */
 static void save_nvram(void)
 {
+    if (cheated) return;
     char d[1100]; path_in_base(d, sizeof d, "nvram");
 #ifdef _WIN32
     CreateDirectoryA(d, NULL);
@@ -299,6 +301,27 @@ static void save_nvram(void)
     char p[1100]; nvram_path(p, sizeof p);
     FILE *f = fopen(p, "wb"); if (!f) return;
     fwrite(machine.nvram, 1, sizeof machine.nvram, f); fclose(f);
+}
+
+/* ================================================================== */
+/* cheats                                                               */
+/* ================================================================== */
+/* Two from MAME's list.  They change the main CPU's RAM after every picture, but only while a game is running: the demo in attract mode
+   uses the same two numbers */
+int cheat_energy, cheat_time;           /* off at every start */
+#define ENERGY 0x0c0e                   /* words, from $100000 on */
+#define CLOCK 0x7156
+static int ram_word(int a) { return machine.ram_master[a] << 8 | machine.ram_master[a + 1]; }
+static void set_ram_word(int a, int v) { machine.ram_master[a] = (u8)(v >> 8); machine.ram_master[a + 1] = (u8)v; }
+
+static void cheat(void)
+{
+    static int clock = -1;              /* what it was after the picture before */
+    bool playing = machine.ram_master[0x7155] != 0;
+    if (cheat_energy && playing && (s16)ram_word(ENERGY) > 0) set_ram_word(ENERGY, 0x4fff);      /* a full bar */
+    int now = cheat_time && playing ? ram_word(CLOCK) : -1;
+    if (now >= 0 && now == clock - 1) set_ram_word(CLOCK, now = clock);     /* it counts the pictures.  Whatever else the game does with it, such as more time, stays */
+    clock = now;
 }
 
 /* ================================================================== */
@@ -600,7 +623,8 @@ static void driver_restarted(void)
     }
     path_in_base(p, sizeof p, "LuckyWild.ini"); keep_on_disk(p);
     if (end) {
-        error_box("The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.\nPlease wait a minute before you start it again.");
+        error_box(cheated ? "The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings are saved.\nPlease wait a minute before you start it again."
+            : "The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.\nPlease wait a minute before you start it again.");
         quit = true;
     }
     if (quit) return;
@@ -694,6 +718,7 @@ void settings_changed(const settings_t *old)
     if (strcmp(cfg.shader, old->shader)) { shader_failed = false; shader_due = SDL_GetTicks() + 200; shader_began = 0; }
     else if (cfg.screen_curve != old->screen_curve) use_shader();
     lw_hide_crosshair = cfg.hide_crosshair; apply_cursor();
+    if ((cheat_energy || cheat_time) && !cheated) { save_nvram(); cheated = true; }     /* the high scores up to here are honest ones, and the last that are saved */
     save_settings();
 }
 
@@ -1095,7 +1120,8 @@ int main(int argc, char **argv)
             static Uint32 gone; if (!gone) gone = SDL_GetTicks();
             SDL_Delay(200); gl_again(false);
             if (glctx) gone = 0;
-            else if (SDL_GetTicks() - gone > 120000) { error_box("The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
+            else if (SDL_GetTicks() - gone > 120000) { error_box(cheated ? "The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings are saved."
+                : "The graphics driver was restarted, and OpenGL did not come back.\n\nThe game ends now. Settings and high scores are saved."); quit = true; }
             continue;
         }
         if (wiz_active()) { wiz_update(0); if (!wiz_active()) save_settings(); }
@@ -1123,7 +1149,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < frames_to_run; i++) {
                 gather_input(frame_time);
                 lw_input_apply(&machine, &ctl, frame_time);
-                lw_run_frame(&machine);
+                lw_run_frame(&machine); cheat();
                 new_frame = true;
             }
             if (frames_to_run) dev_rumble(&ctl, lw_sound_rumble(), focused);
@@ -1131,7 +1157,7 @@ int main(int argc, char **argv)
             gather_input(dt);
             /* a state loaded while paused: show its picture (one frame, so the
                screen is drawn from the loaded state).  The same after a change to or from 16:9 */
-            for (; steps > 0; steps--) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); new_frame = true; }
+            for (; steps > 0; steps--) { lw_input_apply(&machine, &ctl, frame_time); lw_run_frame(&machine); cheat(); new_frame = true; }
             static Uint32 last_stop; if (SDL_GetTicks() - last_stop > 200) { dev_rumble_stop(); last_stop = SDL_GetTicks(); }
         }
         /* How much real time one emulated frame takes, for the audio rate.  The first pictures do not count: they are slow, above all
