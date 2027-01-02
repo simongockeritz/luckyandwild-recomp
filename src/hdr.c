@@ -105,11 +105,32 @@ static IDXGIAdapter1 *opengl_card(void)
 }
 
 /* ---- the screen ---- */
-static enum { NOT_SEEN, HAS_HDR, HAS_IT_OFF, HAS_NONE, OFF_OR_NONE } screen;
+/* TAKEN: HDR is on in Windows, but the screen shows SDR, because OpenGL draws straight into a window that fills it and is in front.  Then NVIDIA's
+   driver takes the screen for itself (take_back).  OFF_OR_TAKEN: the same, or off; before Windows 11 24H2 nobody can tell */
+static enum { NOT_SEEN, HAS_HDR, HAS_IT_OFF, HAS_NONE, OFF_OR_NONE, TAKEN, OFF_OR_TAKEN } screen;
+static HWND game_window;
 static float screen_peak;
 int hdr_screen_peak(void) { return (int)(screen_peak + 0.5f); }
 
-/* Does it have HDR at all, while it is off?  Only Windows' display settings know */
+static bool fills_screen(void)
+{
+    RECT r; MONITORINFO m = { .cbSize = sizeof m };
+    return GetClientRect(game_window, &r) && GetMonitorInfoW(MonitorFromWindow(game_window, MONITOR_DEFAULTTONEAREST), &m)
+        && r.right >= m.rcMonitor.right - m.rcMonitor.left && r.bottom >= m.rcMonitor.bottom - m.rcMonitor.top;
+}
+
+/* The driver keeps the screen as long as the window is in front, even if OpenGL draws nothing any more.  It lets go when OpenGL shows a picture while the
+   window does not fill the screen.  Then Windows puts the screen back into HDR at once */
+static void take_back(void)
+{
+    RECT r; GetWindowRect(game_window, &r); int w = r.right - r.left, h = r.bottom - r.top; const UINT only_size = SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+    HDC dc = GetDC(game_window);            /* the same as OpenGL's: the window has one of its own */
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+    SetWindowPos(game_window, NULL, 0, 0, w, h - 1, only_size); SwapBuffers(dc); SetWindowPos(game_window, NULL, 0, 0, w, h, only_size);
+    ReleaseDC(game_window, dc);
+}
+
+/* It shows SDR.  Does it have HDR at all, and is that off?  Only Windows' display settings know */
 static int could_have_hdr(const wchar_t *device)
 {
     DISPLAYCONFIG_PATH_INFO path[64]; DISPLAYCONFIG_MODE_INFO mode[128]; UINT32 paths = 64, modes = 128;
@@ -120,9 +141,9 @@ static int could_have_hdr(const wchar_t *device)
         /* the new one is there since Windows 11 24H2.  The old one says yes for every screen whose colours Windows manages */
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 now = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof now, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO old = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof old, path[i].targetInfo.adapterId, path[i].targetInfo.id } };
-        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS) { if (now.highDynamicRangeSupported) return HAS_IT_OFF; }
+        if (DisplayConfigGetDeviceInfo(&now.header) == ERROR_SUCCESS) { if (now.highDynamicRangeSupported) return now.highDynamicRangeUserEnabled ? TAKEN : HAS_IT_OFF; }
         else if (DisplayConfigGetDeviceInfo(&old.header) != ERROR_SUCCESS) return OFF_OR_NONE;
-        else if (old.advancedColorSupported) return old.wideColorEnforced ? OFF_OR_NONE : HAS_IT_OFF;
+        else if (old.advancedColorSupported) return old.wideColorEnforced ? OFF_OR_NONE : fills_screen() ? OFF_OR_TAKEN : HAS_IT_OFF;
     }
     return HAS_NONE;
 }
@@ -139,7 +160,8 @@ static bool look_at_screen(HMONITOR monitor)
             if (SUCCEEDED(IDXGIOutput_QueryInterface(o, &IID_IDXGIOutput6, (void **)&o6)) && SUCCEEDED(IDXGIOutput6_GetDesc1(o6, &d)) && d.Monitor == monitor) {
                 found = true;
                 screen = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? HAS_HDR : could_have_hdr(d.DeviceName);
-                screen_peak = screen == HAS_HDR ? d.MaxLuminance : 0;       /* without HDR it says what the normal picture has */
+                if (screen == HAS_HDR) screen_peak = d.MaxLuminance;
+                else if (screen != TAKEN) screen_peak = 0;                  /* without HDR it says what the normal picture has */
             }
             RELEASE(IDXGIOutput6, o6); IDXGIOutput_Release(o);
         }
@@ -327,7 +349,7 @@ static bool start(HWND window, IDXGIAdapter1 *card)
 }
 
 static void look_init(void);
-static HWND game_window; static bool afresh;        /* look at everything anew, and forget the errors */
+static bool afresh;        /* look at everything anew, and forget the errors */
 void hdr_init(const char *base_dir, void *(*gp)(const char *name))
 {
     getproc = gp; proven = false; afresh = true; look_init();
@@ -367,23 +389,28 @@ bool hdr_update(void *window, bool want)
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     if (monitor == on && now < look_again) return running;
     bool front = GetForegroundWindow() == (HWND)window, back_again = front && !was_front;
+    if (monitor != on) screen_peak = 0;
     if (monitor != on || (back_again && !running)) { on = monitor; try_again = 0; errors = 0; }
     was_front = front; look_again = now + 500; state = HDR_ERROR;
     if (!getproc) return fail("HDR needs OpenGL 3.3");
     if (!open_libraries()) return false;
 
-    int was = screen;
+    int was = screen == TAKEN ? HAS_HDR : screen;
     if (!look_at_screen(monitor)) { screen = NOT_SEEN; screen_peak = 0; }
-    if ((int)screen != was) { try_again = 0; errors = 0; }
-    if (screen != HAS_HDR) {
+    if ((screen == TAKEN ? HAS_HDR : (int)screen) != was) { try_again = 0; errors = 0; }
+    if (running && screen == TAKEN && now - since > 5000) {     /* it should have been back in HDR for long.  Trying it often would not help */
+        running = false; errors = 10; try_again = next_try(now); fail("HDR is on in Windows, but this screen stays in SDR");
+    } else if (screen != HAS_HDR && screen != TAKEN) {
         running = false;
         if (screen == HAS_IT_OFF) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows.  Windows + Alt + B turns it on"); }
         if (screen == OFF_OR_NONE) { state = HDR_WINDOWS_OFF; fail("HDR is off in Windows (Windows + Alt + B), or there is none"); }
+        if (screen == OFF_OR_TAKEN) fail("Windows shows no HDR in full screen.  Try it in a window");
         if (screen == HAS_NONE) { state = HDR_NO_SCREEN; fail("This screen has no HDR"); }
     } else if (running) { state = HDR_FINE; if (now - since > 10000) errors = naps = restarts = 0; }
     else if (now >= try_again && !IsIconic(window)) {
         stop();
         if (card_gone) return false;        /* and OpenGL with it */
+        if (screen == TAKEN && fills_screen()) take_back();
         IDXGIAdapter1 *card = opengl_card(); since = now;
         if (start(window, card)) { running = true; state = HDR_FINE; problem[0] = 0; }
         else { stop(); asleep = false; try_again = next_try(now); ended = GetTickCount64(); }
