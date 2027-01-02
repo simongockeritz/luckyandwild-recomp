@@ -117,8 +117,7 @@ shader CRT Newpixie: both move the picture, so the gun would miss.
   the middle of the screen but off at the sides, its own 4:3 mode is on. The pedal and button A are the gas, and Select is the coin. The
   Start buttons of both guns send the key 1, which is Lucky's Start. So Wild starts with button B: it sends the middle button. Two guns have
   to be set up as player 1 and player 2, or the game may mix them up.
-  **This has not been tried with a real GUN4IR yet.** If you have one, please open an issue and tell how it works, with a screenshot of
-  the Gun test.
+  **This has not been tried with a real GUN4IR yet.**
 - **Sinden:** turn on **Sinden border**, on the same page of the menu.
 
 ## The options menu
@@ -284,7 +283,7 @@ neither are the white flashes at every hit and when the windscreen breaks.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please never attach ROMs or anything made from them.
+Pull requests are welcome. Please never attach ROMs or anything made from them.
 
 ## Credit & thank you
 
