@@ -34,7 +34,7 @@ bool hdr_show(const hdr_settings *s, bool vsync);
 void hdr_swapped(void);             /* OpenGL has shown a picture in the window: an HDR picture that still covers it can go */
 void hdr_close(void);
 bool hdr_card_gone(void);           /* Direct3D has found the graphics card gone since the last time this was asked.  Then OpenGL is gone too, even if it does not say so */
-/* Instead of hdr_close when OpenGL is gone.  True: HDR had begun less than ten seconds before, so it may be the reason.  After the second time in a
+/* Instead of hdr_close when OpenGL is gone.  True: HDR had begun, or tried to, less than ten seconds before, so it may be the reason.  After the second time in a
    row, or if the graphics driver was restarted too often, HDR waits until it is set to Off and on again */
 bool hdr_lost(bool too_often);
 

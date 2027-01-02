@@ -69,18 +69,18 @@ static bool open_libraries(void)
 /* ---- the mark ---- */
 /* An error in the graphics driver can end the game while HDR starts, and then it would do so at every start.  So this file is there until some
    pictures have been shown, and it comes back if the driver was restarted too often.  If it is there at the next start, HDR waits until it is set
-   to Off and on again, and the file stays as long */
+   to Off and on again, and the file stays as long.  If the driver restarts before HDR has shown its pictures, it stays too: the player may end
+   the game before HDR is back */
 static wchar_t mark[1100]; static bool marked; static bool proven; static const char *waits;       /* proven: in this OpenGL the pictures have been shown.  waits: why HDR waits, or NULL */
 
 static void set_mark(bool on)
 {
     if (on == marked || !mark[0]) return;
-    marked = on;
-    if (!on) { DeleteFileW(mark); return; }
+    if (!on) { if (DeleteFileW(mark) || GetLastError() == ERROR_FILE_NOT_FOUND) marked = false; return; }      /* if another program has it open, it is tried again */
     HANDLE f = CreateFileW(mark, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
     static const char why[] = "HDR is starting, or the graphics driver was restarted too often.\r\nIf this file is there when the game starts, HDR waits until it is set to Off and on again.\r\n"; DWORD n;
-    WriteFile(f, why, sizeof why - 1, &n, NULL); FlushFileBuffers(f); CloseHandle(f);      /* not only in Windows' memory */
+    WriteFile(f, why, sizeof why - 1, &n, NULL); FlushFileBuffers(f); CloseHandle(f); marked = true;       /* not only in Windows' memory */
 }
 
 /* ---- the graphics card ---- */
@@ -263,11 +263,13 @@ static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(w, msg, wp, lp);
 }
 
-static bool card_gone;
+static bool card_gone; static ULONGLONG ended;          /* ended: when HDR was on, or tried to be, the last time */
+static unsigned errors, naps, restarts;         /* in a row: until HDR has run for ten seconds */
 bool hdr_card_gone(void) { bool gone = card_gone; card_gone = false; return gone; }
 
 static void stop(void)
 {
+    if (device) ended = GetTickCount64();
     /* nothing of OpenGL's may be touched any more when it is gone, not even to delete it: the driver may crash */
     if (lwgl_lost() || (device && FAILED(ID3D11Device_GetDeviceRemovedReason(device)))) { card_gone = true; locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; }
     free_shared();
@@ -281,9 +283,10 @@ static void stop(void)
     RELEASE(ID3D11DeviceContext, context); RELEASE(ID3D11Device, device);
     if (cover) { DestroyWindow(cover); cover = NULL; }
     running = covering = broken = false;
-    if (!waits) set_mark(false);
+    if (!waits && !restarts) set_mark(false);
 }
 
+static bool make_look(void);
 static bool start(HWND window, IDXGIAdapter1 *card)
 {
     HRESULT hr; RECT r; GetClientRect(window, &r);
@@ -298,7 +301,7 @@ static bool start(HWND window, IDXGIAdapter1 *card)
     pictures = 0;
     if (FAILED(hr = create_device((IDXGIAdapter *)card, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context))) return failed("Direct3D does not start", hr);
     if (!(share = share_open(device))) return failed("OpenGL and Direct3D do not work together", GetLastError());
-    if (!make_shaders()) return false;
+    if (!make_shaders() || !make_look()) return false;
 
     static ATOM class; WNDCLASSW c = { .lpfnWndProc = cover_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"LuckyWildHDR" };
     if (!class) class = RegisterClassW(&c);
@@ -335,15 +338,13 @@ void hdr_init(const char *base_dir, void *(*gp)(const char *name))
 }
 
 static ULONGLONG since;                         /* when HDR began the last time, or tried to */
-static unsigned errors, naps, restarts;         /* in a row: until HDR has run for ten seconds */
 
-/* When to try again after something went wrong.  Every try stops the game for about a tenth of a second.  So after a minute of errors only something
-   new leads to another one: another screen, HDR switched on in Windows, the window in front again, or the option chosen again.
-   A screen that is off (a nap) is different: nobody tells when it is on again, and nobody sees the tries */
+/* When to try again after something went wrong.  Every try stops the game for about a tenth of a second, so they become rarer: the first after half a
+   second, in the end one every five minutes.  Something new leads to a try at once: another screen, HDR switched on in Windows, the window in front
+   again, the option chosen again, or a new OpenGL.  While the screen is off (a nap) nobody sees the tries, and nobody tells when it is on again */
 static ULONGLONG next_try(ULONGLONG now)
 {
-    if (asleep) return now + (naps < 6 ? 500u << naps++ : 30000);
-    return errors < 7 ? now + (500u << errors++) : ~0ull;
+    return now + (asleep ? (naps < 6 ? 500u << naps++ : 30000) : errors < 10 ? 500u << errors++ : 300000);
 }
 
 bool hdr_update(void *window, bool want)
@@ -351,11 +352,11 @@ bool hdr_update(void *window, bool want)
     static ULONGLONG look_again, try_again; static HMONITOR on; static bool was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
     if (!want) {
-        if (waits) { waits = NULL; set_mark(false); }
+        waits = NULL; set_mark(false);
         running = false; afresh = true; state = HDR_FINE; problem[0] = 0; return false;
     }
     if (waits) { state = HDR_ERROR; return fail("%s", waits); }
-    if (afresh) { afresh = false; look_again = try_again = 0; errors = 0; }
+    if (afresh) { afresh = asleep = false; look_again = try_again = 0; errors = 0; }
     if (broken) {       /* its last picture stays until OpenGL has one: hdr_swapped */
         broken = running = false; state = HDR_ERROR;
         if (now - since > 10000) errors = naps = restarts = 0;
@@ -384,7 +385,10 @@ bool hdr_update(void *window, bool want)
         if (card_gone) return false;        /* and OpenGL with it */
         IDXGIAdapter1 *card = opengl_card(); since = now;
         if (start(window, card)) { running = true; state = HDR_FINE; problem[0] = 0; }
-        else { stop(); asleep = false; try_again = next_try(now); }
+        else {
+            stop(); asleep = false; try_again = next_try(now); ended = GetTickCount64();
+            if (!card_gone && ended - now > 1500) hdr_lost(false);      /* the graphics card hung, and Windows has reset only Direct3D's part of it */
+        }
         RELEASE(IDXGIAdapter1, card);
     }
     return running;
@@ -422,6 +426,7 @@ bool hdr_show(const hdr_settings *s, bool vsync)
         else if (GetTickCount64() - shown > 3000) broken = asleep = !fail("HDR does not work: the screen takes no picture");
         return false;
     }
+    if (lwgl_lost()) { broken = card_gone = true; return false; }          /* then nothing may touch the picture any more */
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glFlush();
     locked = !share_unlock(share, 1, &share_tex);
     if (locked) { failed("OpenGL does not hand over the picture", GetLastError()); broke(); return false; }
@@ -451,11 +456,12 @@ void hdr_swapped(void) { if (cover && !running) stop(); }
 void hdr_close(void) { stop(); }
 bool hdr_lost(bool too_often)
 {
-    bool soon = since && GetTickCount64() - since < 10000;
-    if (since) restarts = soon ? restarts + 1 : 0;
+    /* a graphics card that hangs is only noticed after two seconds.  But if HDR has been off for longer, it was something else */
+    ULONGLONG now = GetTickCount64(); bool there = since && (cover || now - ended < 3000), soon = there && now - since < 10000;
+    if (there) restarts = soon ? restarts + 1 : 0;
     since = 0; state = HDR_ERROR;
     if (restarts > 1 || too_often) {
-        waits = restarts > 1 ? "HDR restarts the graphics driver.  Off and on again tries it" : "Too many restarts of the driver.  Off and on again tries HDR";
+        waits = restarts > 1 && !too_often ? "HDR restarts the graphics driver.  Off and on again tries it" : "Too many restarts of the driver.  Off and on again tries HDR";
         restarts = 0; set_mark(true);
     }
     fail("%s", waits ? waits : "The graphics driver was restarted.  HDR comes back by itself");
@@ -525,10 +531,10 @@ static void look_init(void) { p_look = 0; }         /* OpenGL is new: make them 
 
 static GLuint program(const char *fs)
 {
-    GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram();
+    GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), p = glCreateProgram(); GLint ok = 0;
     glShaderSource(v, 1, &vs_src, NULL); glCompileShader(v); glShaderSource(f, 1, &fs, NULL); glCompileShader(f);
-    glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p);
-    return p;
+    glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p); glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    return ok ? p : 0;
 }
 
 static void filter(GLuint tex, GLint how)
@@ -562,13 +568,18 @@ static void share_of_white(GLuint p, GLuint from, GLuint to, int first, int cols
     draw(p, white_fbo, n, 1, 0, 0, n, 1);
 }
 
+static bool make_look(void)
+{
+    if (p_look) return true;
+    p_lines = program(lines_src); p_all = program(all_src); p_look = p_lines && p_all ? program(look_src) : 0;
+    if (!p_look) return fail("HDR does not work: OpenGL cannot build its shaders");
+    glActiveTexture(GL_TEXTURE0); glGenVertexArrays(1, &vao); glGenFramebuffers(1, &white_fbo); lines_tex = small_texture(LW_VIS_H); white_tex = small_texture(1);
+    return true;
+}
+
 void hdr_game(const hdr_settings *s, unsigned tex, unsigned own, int first, int scale, int x, int y, int w, int h, bool smooth)
 {
     glActiveTexture(GL_TEXTURE0); glDisable(GL_BLEND);
-    if (!p_look) {
-        p_lines = program(lines_src); p_all = program(all_src); p_look = program(look_src);
-        glGenVertexArrays(1, &vao); glGenFramebuffers(1, &white_fbo); lines_tex = small_texture(LW_VIS_H); white_tex = small_texture(1);
-    }
     glBindVertexArray(vao);
     filter(own, GL_NEAREST);
     share_of_white(p_lines, own, lines_tex, first, LW_VIS_W, scale, LW_VIS_H);

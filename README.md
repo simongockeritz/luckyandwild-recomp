@@ -186,8 +186,8 @@ The other four are only there while HDR is not Off. Menu, texts and the Sinden b
 neither are the white flashes at every hit and when the windscreen breaks.
 
 - **If HDR cannot work**, you see the normal picture, and the menu says why: it is off in Windows, the screen has no HDR, or there is
-  an error. Your choice stays, and HDR comes back by itself. Only after a minute of errors it waits until something changes, for
-  example until the window comes to the front again.
+  an error. Your choice stays, and HDR comes back by itself. After errors it tries again less and less often, in the end every five
+  minutes, but at once when the window comes to the front again.
 - If HDR ended the game while it started, or if the graphics driver had to restart again and again, HDR waits until you set it to
   Off and on again, also after the next start.
 - It needs Windows 10 or 11 and a graphics driver that lets OpenGL and Direct3D share a picture. It was tested with an NVIDIA

@@ -175,6 +175,7 @@ LWGL_FUNCS(LWGL_DECL)
 int lwgl_load(void *(*getproc)(const char *name), int tells);
 /* the graphics driver was restarted, and everything in OpenGL is gone.  resetting: it is not over yet */
 int lwgl_lost(void);
+int lwgl_known_lost(void);
 int lwgl_resetting(void);
 
 #endif

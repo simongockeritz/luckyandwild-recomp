@@ -91,5 +91,5 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - `nvram\luckywld.nv`: the arcade board's saved settings and high scores
 - `states\slot1.lws` ... `slot9.lws`: save states
 - `shaders\error.txt`: why a shader did not work
-- `shaders\loading.txt`: only there while a shader loads. If it is still there at the next start, that shader stays off
-- `hdr_starts.txt`: only there while HDR starts, or after the graphics driver had to restart again and again. If it is there at the next start, HDR waits until you set it to Off and on again
+- `shaders\loading.txt`: only there while a shader loads, or if the graphics driver restarted meanwhile. If it is still there at the next start, that shader stays off
+- `hdr_starts.txt`: only there while HDR starts, or after the graphics driver restarted because of it. If it is there at the next start, HDR waits until you set it to Off and on again
