@@ -71,7 +71,7 @@ static bool open_libraries(void)
    pictures have been shown, and it comes back if the driver was restarted too often.  If it is there at the next start, HDR waits until it is set
    to Off and on again, and the file stays as long.  If the driver restarts before HDR has shown its pictures, it stays too: the player may end
    the game before HDR is back */
-static wchar_t mark[1100]; static bool marked; static bool proven; static const char *waits;       /* proven: in this OpenGL the pictures have been shown.  waits: why HDR waits, or NULL */
+static wchar_t mark[1100]; static bool marked, kept; static bool proven; static const char *waits;       /* kept: because of a restart of the driver.  proven: in this OpenGL the pictures have been shown.  waits: why HDR waits, or NULL */
 
 static void set_mark(bool on)
 {
@@ -269,7 +269,7 @@ bool hdr_card_gone(void) { bool gone = card_gone; card_gone = false; return gone
 
 static void stop(void)
 {
-    if (device) ended = GetTickCount64();
+    bool was = device != NULL;
     /* nothing of OpenGL's may be touched any more when it is gone, not even to delete it: the driver may crash */
     if (lwgl_lost() || (device && FAILED(ID3D11Device_GetDeviceRemovedReason(device)))) { card_gone = true; locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; }
     free_shared();
@@ -283,7 +283,8 @@ static void stop(void)
     RELEASE(ID3D11DeviceContext, context); RELEASE(ID3D11Device, device);
     if (cover) { DestroyWindow(cover); cover = NULL; }
     running = covering = broken = false;
-    if (!waits && !restarts) set_mark(false);
+    if (was) ended = GetTickCount64();                          /* and not before: it may have taken long */
+    if (!waits && !kept && !card_gone) set_mark(false);         /* card_gone: hdr_lost decides */
 }
 
 static bool make_look(void);
@@ -352,7 +353,7 @@ bool hdr_update(void *window, bool want)
     static ULONGLONG look_again, try_again; static HMONITOR on; static bool was_front;
     ULONGLONG now = GetTickCount64(); game_window = window;
     if (!want) {
-        waits = NULL; set_mark(false);
+        waits = NULL; kept = false; set_mark(false);
         running = false; afresh = true; state = HDR_FINE; problem[0] = 0; return false;
     }
     if (waits) { state = HDR_ERROR; return fail("%s", waits); }
@@ -385,10 +386,7 @@ bool hdr_update(void *window, bool want)
         if (card_gone) return false;        /* and OpenGL with it */
         IDXGIAdapter1 *card = opengl_card(); since = now;
         if (start(window, card)) { running = true; state = HDR_FINE; problem[0] = 0; }
-        else {
-            stop(); asleep = false; try_again = next_try(now); ended = GetTickCount64();
-            if (!card_gone && ended - now > 1500) hdr_lost(false);      /* the graphics card hung, and Windows has reset only Direct3D's part of it */
-        }
+        else { stop(); asleep = false; try_again = next_try(now); ended = GetTickCount64(); }
         RELEASE(IDXGIAdapter1, card);
     }
     return running;
@@ -443,7 +441,7 @@ bool hdr_show(const hdr_settings *s, bool vsync)
     if (FAILED(hr)) { failed("the picture cannot be shown", hr); broke(); return false; }
     bool first = !covering; room = asleep = false; shown = GetTickCount64();
     if (first) { ShowWindow(cover, SW_SHOWNA); covering = true; }
-    if (++pictures == 30) { proven = true; set_mark(false); }
+    if (++pictures == 30) { proven = true; kept = false; set_mark(false); }
     /* now, and not before the next picture: so the game looks at mouse and keys for it as late as it can */
     wait_for_room(100);
     /* this takes a quarter of a millisecond, and now there is time for it */
@@ -459,6 +457,7 @@ bool hdr_lost(bool too_often)
     /* a graphics card that hangs is only noticed after two seconds.  But if HDR has been off for longer, it was something else */
     ULONGLONG now = GetTickCount64(); bool there = since && (cover || now - ended < 3000), soon = there && now - since < 10000;
     if (there) restarts = soon ? restarts + 1 : 0;
+    if (soon && marked) kept = true;            /* it had not shown its pictures yet */
     since = 0; state = HDR_ERROR;
     if (restarts > 1 || too_often) {
         waits = restarts > 1 && !too_often ? "HDR restarts the graphics driver.  Off and on again tries it" : "Too many restarts of the driver.  Off and on again tries HDR";
@@ -466,6 +465,7 @@ bool hdr_lost(bool too_often)
     }
     fail("%s", waits ? waits : "The graphics driver was restarted.  HDR comes back by itself");
     locked = false; share = share_tex = NULL; gl_tex = gl_fbo = 0; stop(); card_gone = false;
+    if (!waits && !kept) set_mark(false);
     return soon;
 }
 

@@ -635,8 +635,8 @@ static void driver_restarted(void)
         char why[120]; int i = shd_find(cfg.shader);
         snprintf(why, sizeof why, "%.40s made the graphics driver restart", i > 0 ? shd_name(i) : "it");
         shader_off(both ? "the graphics driver was restarted too often" : why);
-        path_in_base(p, sizeof p, "LuckyWild.ini"); keep_on_disk(p);
     }
+    path_in_base(p, sizeof p, "LuckyWild.ini"); keep_on_disk(p);
     if (end) {
         error_box("The graphics driver was restarted too often.\n\nThe game ends now, before Windows has to. Settings and high scores are saved.\nPlease wait a minute before you start it again.");
         quit = true;
@@ -1362,6 +1362,7 @@ int main(int argc, char **argv)
     dev_rumble_stop();
     save_nvram();
     save_settings();
+    if (losses) { char p[1100]; nvram_path(p, sizeof p); keep_on_disk(p); path_in_base(p, sizeof p, "LuckyWild.ini"); keep_on_disk(p); }
     if (audio_dev) SDL_CloseAudioDevice(audio_dev);
     if (glctx && !lwgl_lost()) { hdr_close(); shd_close(); }
     SDL_Quit();
