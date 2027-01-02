@@ -350,14 +350,32 @@ static const char *input_name(int code)
     return "?";
 }
 
+/* for the menu, where there is little room */
+static const char *short_name(int code)
+{
+    if (code == PAD_LT) return "LT";
+    if (code == PAD_RT) return "RT";
+    if (code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) return "LB";
+    if (code == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) return "RB";
+    if (code == SDL_CONTROLLER_BUTTON_LEFTSTICK) return "L stick";
+    if (code == SDL_CONTROLLER_BUTTON_RIGHTSTICK) return "R stick";
+    return input_name(code);
+}
+
+/* If not all of them fit into n, only whole names, and "..." for the others */
 void pad_map_describe(int a, char *out, size_t n)
 {
-    out[0] = 0;
+    char all[64] = ""; const size_t dots = strlen(" / ...");
     for (int i = 0; i < 3; i++) if (dcfg.pad_map[a][i] >= 0) {
-        size_t l = strlen(out);
-        snprintf(out + l, n - l, "%s%s", l ? " / " : "", input_name(dcfg.pad_map[a][i]));
+        size_t l = strlen(all);
+        snprintf(all + l, sizeof all - l, "%s%s", l ? " / " : "", short_name(dcfg.pad_map[a][i]));
     }
-    if (!out[0]) snprintf(out, n, "(none)");
+    if (strlen(all) >= n && n > dots) {
+        size_t end = n - 1 - dots;
+        while (end && strncmp(all + end, " / ", 3)) end--;
+        snprintf(all + end, sizeof all - end, "%s", end ? " / ..." : "...");
+    }
+    snprintf(out, n, "%s", all[0] ? all : "(none)");
 }
 
 /* any button or trigger down on any controller: its code, else -1 */

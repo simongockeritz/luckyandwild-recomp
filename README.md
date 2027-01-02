@@ -177,7 +177,7 @@ To turn it on:
 | Option | What it does | At first |
 |---|---|---|
 | HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones brighter too | Off |
-| HDR peak brightness | The brightest your screen can show, 400 to 4000 nits. Nothing gets brighter than this | 1000 nits, or what the screen says if that is less, but at least 400 |
+| HDR peak brightness | The brightest your screen can show: Auto, or 400 to 4000 nits. Nothing gets brighter than this | Auto: 1000 nits, or what the screen says if that is less, but at least 400 |
 | HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
 | HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
 | HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |

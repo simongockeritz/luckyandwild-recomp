@@ -76,7 +76,7 @@ Separate, combined and reversed pedals all work. If the car turns too much or to
 - **Shader picture**: Arcade (the game's own picture) or HD (five times as many columns, for finer outlines).
 - **Screen curve**: flat or curved glass, for the CRT shaders. Not for light guns.
 - **HDR**: Off (the default), Subtle or Strong. On an HDR screen, explosions and other bright things get brighter than white. HDR must be on in Windows too (Windows + Alt + B). While it is not Off there are four more options. The README explains them:
-  - **HDR peak brightness**: the brightest your screen can show, in nits.
+  - **HDR peak brightness**: the brightest your screen can show, in nits, or Auto.
   - **HDR paper white**: how bright white is, in nits.
   - **HDR contrast**: 0 to 10, more makes the dark parts darker.
   - **HDR wide colours**: stronger colours than the game had.

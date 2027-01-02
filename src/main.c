@@ -72,7 +72,7 @@ typedef struct {
     int shader_picture;     /* what it gets: 0 = Arcade, 1 = HD */
     int screen_curve;       /* flat or curved, for the shaders that can do both */
     int hdr;                /* HDR_OFF, HDR_SUBTLE, HDR_STRONG */
-    int hdr_peak;           /* nits, 0 = 1000, or the screen's own peak if that is lower, but at least 400 */
+    int hdr_peak;           /* nits, 0 = Auto: 1000, or the screen's own peak if that is lower, but at least 400 */
     int hdr_paper;          /* nits */
     int hdr_contrast;       /* 0-10 */
     int hdr_wide;           /* the game's colours are P3, not sRGB */
@@ -101,7 +101,7 @@ static void trim(char *s)
     size_t l = strlen(s); while (l && isspace((unsigned char)s[l - 1])) s[--l] = 0;
 }
 
-static const int peaks[] = { 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600, 2000, 3000, 4000 }, papers[] = { 80, 100, 120, 150, 200, 250, 300, 350, 400, 500, 600 };
+static const int peaks[] = { 0 /* Auto */, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600, 2000, 3000, 4000 }, papers[] = { 80, 100, 120, 150, 200, 250, 300, 350, 400, 500, 600 };
 #define PEAKS (int)(sizeof peaks / sizeof peaks[0])
 #define PAPERS (int)(sizeof papers / sizeof papers[0])
 
@@ -159,7 +159,7 @@ static void save_settings(void)
     fprintf(f, "aspect=%d\nsmooth=%d\nvsync=%d\nshow_fps=%d\n", cfg.aspect, cfg.smooth, cfg.vsync, cfg.show_fps);
     fprintf(f, "; shader: off, a preset (pick it with F1), or a .slangp file in the shaders folder\nshader=%s\n", cfg.shader);
     fprintf(f, "; shader_picture: 0 = Arcade (288x224, at 16:9 384x224), 1 = HD (five times as wide)\nshader_picture=%d\n; screen_curve: 1 = curved screen (not for light guns)\nscreen_curve=%d\n", cfg.shader_picture, cfg.screen_curve);
-    fprintf(f, "; hdr: 0 = off, 1 = subtle, 2 = strong, on a screen with HDR that is on in Windows\nhdr=%d\n; hdr_peak, hdr_paper (white): in nits.  hdr_peak 0 = 1000, or the screen's own peak if that is lower, but at least 400\nhdr_peak=%d\nhdr_paper=%d\n", cfg.hdr, cfg.hdr_peak, cfg.hdr_paper);
+    fprintf(f, "; hdr: 0 = off, 1 = subtle, 2 = strong, on a screen with HDR that is on in Windows\nhdr=%d\n; hdr_peak, hdr_paper (white): in nits.  hdr_peak 0 = Auto: 1000, or the screen's own peak if that is lower, but at least 400\nhdr_peak=%d\nhdr_paper=%d\n", cfg.hdr, cfg.hdr_peak, cfg.hdr_paper);
     fprintf(f, "; hdr_contrast: 0-10.  hdr_wide: 1 = more colourful, the game's colours are read as P3\nhdr_contrast=%d\nhdr_wide=%d\n", cfg.hdr_contrast, cfg.hdr_wide);
     fprintf(f, "; renderer: 0 = GPU (OpenGL), 1 = CPU\nrenderer=%d\n; game_speed: 0 = match the display refresh (smoothest), 1 = exact arcade speed 60.61 Hz\ngame_speed=%d\n; fps_cap (display frame rate): 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame (for G-Sync / FreeSync displays). The game itself always runs at 60.61 Hz\nfps_cap=%d\n", cfg.renderer, cfg.game_speed, cfg.fps_cap);
     fprintf(f, "[audio]\nvolume=%d\nmute_unfocused=%d\npause_unfocused=%d\n", cfg.volume, cfg.mute_unfocused, cfg.pause_unfocused);
@@ -605,7 +605,7 @@ static void *window_handle(void)
 static int hdr_peak(void)
 {
     int can = hdr_screen_peak();
-    return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[0] ? peaks[0] : can;
+    return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[1] ? peaks[1] : can;
 }
 
 /* onto the disk, and not only into Windows' memory: after a restart of the driver the PC may crash next, and the file would be empty then */
@@ -711,15 +711,15 @@ static void menu_label(int i, char *out, size_t n)
         else snprintf(out, n, "Screen curve          %s (%s)", cfg.screen_curve ? "On" : "Off", sh > 0 && !shd_has_curve(sh) ? "this shader has none" : cfg.screen_curve ? "not for light guns" : "On: not for light guns"); break;
     case M_HDR: { static const char *c[3] = { "Off", "Subtle", "Strong" }, *why[4] = { "", " (off in Windows)", " (not on this screen)", " (does not work)" };
         snprintf(out, n, "HDR                   %s%s", c[cfg.hdr], why[hdr_state()]); break; }
-    case M_HDRPEAK: snprintf(out, n, "HDR peak brightness   %d nits", hdr_peak()); break;
+    case M_HDRPEAK: snprintf(out, n, cfg.hdr_peak ? "HDR peak brightness   %d nits" : "HDR peak brightness   Auto (%d nits)", hdr_peak()); break;
     case M_HDRPAPER: snprintf(out, n, "HDR paper white       %d nits", cfg.hdr_paper); break;
     case M_HDRCONTRAST: snprintf(out, n, "HDR contrast          %d", cfg.hdr_contrast); break;
     case M_HDRWIDE: snprintf(out, n, "HDR wide colours      %s", cfg.hdr_wide ? "On" : "Off"); break;
     case M_VSYNC: { static const char *c[6] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited", "Game rate (G-Sync / FreeSync)" };
         snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 6]); break; }
     case M_CROSSHAIR: snprintf(out, n, "Crosshairs            %s", cfg.hide_crosshair ? "Hidden (light gun)" : "Shown"); break;
-    case M_PADMAP: { char f2[64]; pad_map_describe(PA_FIRE, f2, sizeof f2);
-        snprintf(out, n, "Controller buttons    Fire: %.24s  (Enter remap)", f2); break; }
+    case M_PADMAP: { char f2[22]; pad_map_describe(PA_FIRE, f2, sizeof f2);      /* the line has room for 64 characters */
+        snprintf(out, n, "Controller buttons    Fire: %s  (Enter remap)", f2); break; }
     case M_RUMBLE: snprintf(out, n, "Controller rumble     %s", dcfg.rumble == 0 ? "Off" : dcfg.rumble == 1 ? "Light" : "Strong"); break;
     case M_FFB: snprintf(out, n, "Wheel force feedback  %s", dcfg.wheel_ffb == 0 ? "Off" : dcfg.wheel_ffb == 1 ? "Light" : dcfg.wheel_ffb == 2 ? "Medium" : "Strong"); break;
     case M_FPS: snprintf(out, n, "Show FPS              %s", cfg.show_fps ? "On" : "Off"); break;
@@ -786,7 +786,7 @@ static void menu_change(int i, int dir)
     case M_SHPIC: cfg.shader_picture = !cfg.shader_picture; break;
     case M_CURVE: if (!shd_own(shd_find(cfg.shader))) { cfg.screen_curve = !cfg.screen_curve; use_shader(); } break;
     case M_HDR: cfg.hdr = (cfg.hdr + 3 + dir) % 3; break;
-    case M_HDRPEAK: cfg.hdr_peak = from_list(peaks, PEAKS, hdr_peak(), dir); break;
+    case M_HDRPEAK: cfg.hdr_peak = from_list(peaks, PEAKS, cfg.hdr_peak, dir); break;
     case M_HDRPAPER: cfg.hdr_paper = from_list(papers, PAPERS, cfg.hdr_paper, dir); break;
     case M_HDRCONTRAST: cfg.hdr_contrast = (cfg.hdr_contrast + 11 + dir) % 11; break;
     case M_HDRWIDE: cfg.hdr_wide = !cfg.hdr_wide; break;
