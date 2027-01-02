@@ -9,7 +9,7 @@ See the README for how to build and start the game.
 | Gas | Up arrow or W |
 | Brake | Down arrow or S |
 
-The wheel turns gradually while a key is held and re-centres when you let go. The F1 menu option "Keyboard steering" changes how fast it turns.
+The wheel turns gradually while a key is held and re-centres when you let go. F1 > Controls > **Steering speed** changes how fast it turns.
 
 ## Shooting
 | Action | Control |
@@ -18,28 +18,39 @@ The wheel turns gradually while a key is held and re-centres when you let go. Th
 | Fire | Left mouse button (or Space) |
 | Player 2 (Wild) aim / fire | I J K L to aim, Right Ctrl to fire, or a second Sinden gun |
 
-The game's own crosshair is drawn exactly where the mouse points; the Windows cursor is hidden. To play like a real cabinet, set **Crosshairs** to Hidden in F1.
+The game's own crosshair is drawn exactly where the mouse points; the Windows cursor is hidden. To play like a real cabinet, set F1 > Controls > **Crosshairs** to Hidden.
 
-**Sinden guns:** in F1 options, turn on **Sinden border**. For one gun, leave Gun mode on "Mouse / one Sinden gun". For two guns, set Gun mode to "Two Sinden guns", then pull Lucky's trigger first, then Wild's, to assign them. Leave **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
+**Sinden guns:** in F1 > Controls, turn on **Sinden border**. For one gun, leave **Gun mode** on "Mouse / one Sinden gun". For two guns, set it to "Two Sinden guns", press Enter on **Assign Sinden guns**, then pull Lucky's trigger first and Wild's second. On the page Display, leave **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
 
 ## Game buttons
 | Action | Key |
 |---|---|
 | Insert coin | 5 or C (6 = coin slot 2) |
 | Start (1 player / 2 players) | 1 or Enter / 2 |
-| Service / test mode on/off | F2 |
+| The machine's own service menu on/off | F2 |
 | Service coin | F4 |
 
 ## Program keys
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, aspect, shaders, HDR, volume, guns...) |
+| F1 | Options menu |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
 | F3 | Reset the game |
 | F5 / F7 | Save state / load state |
 | F6 | Next save state slot (Shift+F6: previous) |
 | Esc | Quit |
+
+## In the options menu (F1)
+| | Keyboard | Mouse, light gun | Controller |
+|---|---|---|---|
+| Open, close | F1 (Esc closes too) | | Guide, or Back and Start together (B closes too) |
+| Choose an option | Up / Down | Click it, the wheel scrolls | D-pad or left stick |
+| Change it | Left / Right | Click its arrows | D-pad or left stick |
+| Start a setup or a command | Enter | Click it (an option: twice) | A |
+| Next page, page before | Tab, Shift+Tab | Click the tab | RB, LB |
+
+Up from the first option goes to the tabs, and from there to the commands in the top row: Save state, Load state, Slot, Reset game, Quit. Their keys work in the menu as well.
 
 ## Controller
 | Action | Control |
@@ -51,39 +62,44 @@ The game's own crosshair is drawn exactly where the mouse points; the Windows cu
 | Fire | Right trigger (A and right bumper also fire) |
 | Start / Coin | Start / Back |
 
-F1 > **Controller buttons**: press Enter, then the button you want for gas, brake, fire, start and coin (triggers work too). Left on that line restores the defaults. **Controller rumble**: Off, Light or Strong.
+F1 > Controls > **Buttons**: press Enter, then the button you want for gas, brake, fire, start and coin (triggers work too). Left on that line restores the defaults. **Rumble**: Off, Light or Strong.
 
 A **second controller** plays Wild (player 2): right stick aims, right trigger fires, Start = 2-player start, Back = coin.
 
-F1 options: **Controller aiming** (the stick moves the crosshair, or the stick position *is* the crosshair position) and **Controller aim speed**. Moving the mouse hands aiming back to the mouse.
+Also there: **Aiming** (the stick moves the crosshair, or the stick position *is* the crosshair position) and **Aim speed**. Moving the mouse hands aiming back to the mouse.
 
 ## Racing wheel
-1. Plug the wheel in, press F1, go to **Racing wheel** and press Enter.
+1. Plug the wheel in, go to F1 > Controls > **Wheel** and press Enter.
 2. Turn the wheel fully left and right, centre it, press Enter.
 3. Leave the pedals up, press Enter.
 4. Hold the gas pedal down, press Enter. Then the brake (Esc skips it).
 5. Optionally press the wheel buttons you want for Start and Coin (Esc skips).
 
-Separate, combined and reversed pedals all work. If the car turns too much or too little, change **Wheel sensitivity** in F1; for a 900-degree wheel try 2.5 to 3, or lower the rotation in the wheel's own software. Pressing Left on the Racing wheel option removes the setup. **Wheel force feedback** (Off to Strong) adds a centring spring and jolts on crashes, on wheels that support it. Aim with the mouse or a Sinden gun while you drive.
+Separate, combined and reversed pedals all work. If the car turns too much or too little, change **Sensitivity** below it; for a 900-degree wheel try 2.5 to 3, or lower the rotation in the wheel's own software. Pressing Left on **Wheel** removes the setup. **Force feedback** (Off to Strong) adds a centring spring and jolts on crashes, on wheels that support it. Aim with the mouse or a Sinden gun while you drive.
 
-## Game options (F1)
+## F1 > Game, and the top row
 - **Free play**: a credit is added automatically; just press Start.
-- **Save state slot / Save state / Load state**: 9 slots, also on F5 / F6 / F7.
+- **Arcade service menu**: the machine's own menu for the operator, also on F2.
+- **Save state / Load state / Slot**: 9 slots, also on F5 / F7 / F6.
 
-## Picture and speed options (F1)
+## F1 > Display
 - **Aspect ratio**: 4:3 (the default), square pixels, stretch, or 16:9 widescreen with more to see at the sides.
-- **Shader**: Off (the default) or a RetroArch shader, for example the look of an old arcade screen. The line at the bottom of the menu says what it does. Any `.slangp` you put in the `shaders` folder is in the list too. Needs OpenGL. The README has more.
+- **Shader**: Off (the default) or a RetroArch shader, for example the look of an old arcade screen. The menu says what it does. Any `.slangp` you put in the `shaders` folder is in the list too. Needs OpenGL. The README has more.
 - **Shader picture**: Arcade (the game's own picture) or HD (five times as many columns, for finer outlines).
 - **Screen curve**: flat or curved glass, for the CRT shaders. Not for light guns.
 - **HDR**: Off (the default), Subtle or Strong. On an HDR screen, explosions and other bright things get brighter than white. HDR must be on in Windows too (Windows + Alt + B). While it is not Off there are four more options. The README explains them:
-  - **HDR peak brightness**: the brightest your screen can show, in nits, or Auto.
-  - **HDR paper white**: how bright white is, in nits.
-  - **HDR contrast**: 0 to 10, more makes the dark parts darker.
-  - **HDR wide colours**: stronger colours than the game had.
+  - **Peak brightness**: the brightest your screen can show, in nits, or Auto.
+  - **Paper white**: how bright white is, in nits.
+  - **Contrast**: 0 to 10, more makes the dark parts darker.
+  - **Wide colours**: stronger colours than the game had.
+- **Internal resolution**: how finely the game draws its picture, 1x to 10x or Auto. Only there while Shader is Off.
+- **Final scaling**: Sharp (nearest, the default) or Smooth. Only there while Shader is Off.
+- **Frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144, Unlimited, or Game rate (one picture per game frame, for G-Sync and FreeSync displays). This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
+- **Game speed**, with VSync: "Match display" runs one game frame per screen refresh for the smoothest motion (on a 60 Hz screen that is 1% slower than the arcade's 60.61 Hz). "Exact arcade" keeps the original speed.
+
+## F1 > System
 - **Renderer**: GPU (OpenGL, the default) or CPU. Their pictures are almost the same; the README says where they differ. The GPU one takes the work off your processor.
-- **Final scaling**: Sharp (nearest, the default) or Smooth.
-- **Display frame rate**: VSync (your monitor's refresh, the default), 60, 120, 144, Unlimited, or Game rate (one picture per game frame, for G-Sync and FreeSync displays). This is how often the window is redrawn; the game itself always runs at the arcade's 60.61 frames per second, so higher caps mainly lower display latency.
-- **Game speed**: "Match display" runs one game frame per screen refresh for the smoothest motion (on a 60 Hz screen that is 1% slower than the arcade's 60.61 Hz). "Exact arcade" keeps the original speed.
+- **Reset all options**: puts every option back to where it was at first. Saves, high scores, controller buttons and the wheel's setup stay.
 
 ## Files it creates
 - `LuckyWild.ini`: settings (also changed from the F1 menu)

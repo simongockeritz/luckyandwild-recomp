@@ -72,33 +72,47 @@ second Sinden gun. Keyboard keys can be changed in `controls.ini` (created on th
 
 | Key | Does |
 |---|---|
-| F1 | Options menu (resolution, renderer, aspect, shaders, HDR, frame rate, sound, guns, controllers, wheel...) |
+| F1 | [Options menu](#the-options-menu) |
 | Alt+Enter or F11 | Borderless fullscreen on/off |
 | P | Pause |
-| F2 | Service / test mode |
+| F2 | The arcade machine's own service menu |
 | F3 | Reset the game |
 | F5 / F7 | Save state / load state |
 | F6 | Next save state slot (Shift+F6: previous), 9 slots |
 | Esc | Quit |
 
-**Sinden lightgun:** in F1 turn on **Sinden border**. One gun works as a mouse. For two guns set **Gun mode**
-to "Two Sinden guns", then pull Lucky's trigger first and Wild's second.
+**Sinden lightgun:** in F1 > Controls turn on **Sinden border**. One gun works as a mouse. For two guns set **Gun mode**
+to "Two Sinden guns", press Enter on **Assign Sinden guns**, then pull Lucky's trigger first and Wild's second.
 
-Turn on **Crosshairs: Hidden** in F1 if you'd rather aim with the light gun alone, as on a real cabinet. Leave
+Set **Crosshairs** to Hidden if you'd rather aim with the light gun alone, as on a real cabinet. On the page Display, leave
 **Screen curve** off and don't use the shader CRT Newpixie: both move the picture, so the gun would miss.
 
-**Racing wheel:** F1 > **Racing wheel**, press Enter and follow the steps (turn the wheel, press each pedal).
-Separate, combined and reversed pedals all work; **Wheel sensitivity** adjusts the steering for 900 degree wheels.
-Wheels with force feedback get a centring spring and a jolt on crashes and explosions (**Wheel force feedback**).
+**Racing wheel:** F1 > Controls > **Wheel**, press Enter and follow the steps (turn the wheel, press each pedal).
+Separate, combined and reversed pedals all work; **Sensitivity** adjusts the steering for 900 degree wheels.
+Wheels with force feedback get a centring spring and a jolt on crashes and explosions (**Force feedback**).
 
-**Controllers:** F1 > **Controller buttons**, press Enter and press the button you want for gas, brake, fire,
-start and coin (triggers work too); Left on that line puts the defaults back. **Controller rumble** (Off, Light,
+**Controllers:** F1 > Controls > **Buttons**, press Enter and press the button you want for gas, brake, fire,
+start and coin (triggers work too); Left on that line puts the defaults back. **Rumble** (Off, Light,
 Strong) kicks on every shot and rumbles with crashes and explosions.
+
+## The options menu
+
+F1 opens it, where you left it. The options are on the pages Game, Display, Audio, Controls and System, and next to the list you
+read what the chosen one does. An option that would do nothing with your other settings is not there.
+
+- **Keyboard:** Up/Down choose, Left/Right change, Enter for what is not a setting. Tab and Shift+Tab turn the page, F1 or Esc
+  closes. Up from the first option goes to the tabs, and from there to the commands in the top row.
+- **Mouse and light gun:** click a tab, an option, its arrows or a command. The wheel scrolls.
+- **Controller:** Guide, or Back and Start together, opens and closes it. D-pad or left stick, A for Enter, B back, LB and RB
+  turn the page.
+
+F1 > System > **Reset all options** puts everything back to where it was at first. Saves, high scores, controller buttons and the
+wheel's setup stay.
 
 ## Game options
 
 - **Free play:** a credit is added for you, so Start is all you press. Joining in and continuing work too.
-- **Save states:** F5 saves and F7 loads, in 9 slots (F6 picks the slot); also in the F1 menu. They're kept in
+- **Save states:** F5 saves and F7 loads, in 9 slots (F6 picks the slot); also in the top row of the F1 menu. They're kept in
   the `states` folder.
 
 ## Picture and sound
@@ -113,14 +127,14 @@ Strong) kicks on every shot and rumbles with crashes and explosions.
   more of the scene at the sides while you drive. Sharp or smooth scaling.
 - **Shader:** draws the picture like an old arcade screen or TV, or smooths its pixels. See [Shaders](#shaders).
 - **HDR:** on an HDR screen, explosions and other bright things get brighter than white. See [HDR](#hdr).
-- **Display frame rate:** VSync, 60, 120, 144, unlimited, or one picture per game frame for G-Sync and FreeSync
+- **Frame rate:** VSync, 60, 120, 144, unlimited, or one picture per game frame for G-Sync and FreeSync
   displays. The game itself always runs at the arcade's
   60.61 frames per second; **Game speed** chooses between matching your display (smoothest) and exact arcade speed.
 - Volume, mute and pause when the window is in the background.
 
 ## Shaders
 
-F1 > **Shader** draws the picture through one of these [RetroArch shaders](https://github.com/libretro/slang-shaders),
+F1 > Display > **Shader** draws the picture through one of these [RetroArch shaders](https://github.com/libretro/slang-shaders),
 which [librashader](https://github.com/SnowflakePowered/librashader) runs. The menu says in one line what each one does.
 They need OpenGL 3.3; with Shader: Off the picture is the game's own.
 
@@ -170,17 +184,17 @@ they are. It works with every shader, both renderers, all frame rate settings, a
 To turn it on:
 
 1. Switch HDR on in Windows: press **Windows + Alt + B**, or use Settings > System > Display.
-2. In the game press F1 and set **HDR** to Subtle or Strong.
-3. Set **HDR peak brightness** to what your screen can show. When this line is selected, the bottom of the menu tells you what the
+2. In the game go to F1 > Display and set **HDR** to Subtle or Strong.
+3. Set **Peak brightness** to what your screen can show. When this line is selected, the menu tells you what the
    screen says about itself. Too high a value does no harm, but the brightest parts then all look the same.
 
 | Option | What it does | At first |
 |---|---|---|
 | HDR | *Subtle:* only the brightest things get brighter. *Strong:* bright things get much brighter, and the middle tones brighter too | Off |
-| HDR peak brightness | The brightest your screen can show: Auto, or 400 to 4000 nits. Nothing gets brighter than this | Auto: 1000 nits, or what the screen says if that is less, but at least 400 |
-| HDR paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
-| HDR contrast | 0 to 10. More makes the dark parts darker | 5 |
-| HDR wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
+| Peak brightness | The brightest your screen can show: Auto, or 400 to 4000 nits. Nothing gets brighter than this | Auto: 1000 nits, or what the screen says if that is less, but at least 400 |
+| Paper white | How bright white is in the menu, and how bright the picture is as a whole, 80 to 600 nits. With Strong, the picture goes along only up to two thirds of the peak | 200 nits |
+| Contrast | 0 to 10. More makes the dark parts darker | 5 |
+| Wide colours | Stronger colours than the game had: they are read as P3 instead of sRGB | Off |
 
 The other four are only there while HDR is not Off. Menu, texts and the Sinden border are never brighter than paper white, and
 neither are the white flashes at every hit and when the windscreen breaks.
@@ -245,8 +259,8 @@ Issues and pull requests are welcome. Please never attach ROMs or anything made 
 ## Credit & thank you
 
 LUCKYnWILD for Lucky-and-Wild-Reloaded-HD, the rebuilt game this fork is built on, and the long reverse-engineering work behind them, this fork would not exist without it; to MAME's developers, whose documentation of the Namco System 2 hardware made this possible; Karl Stenerud
-for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; deaconblue5 for [GunRun](https://github.com/deaconblue5/GunRun), whose HDR
-options were the model for the ones here; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
+for Musashi; Aaron Giles for ymfm; chyyran for librashader; the authors of the shaders; deaconblue5 for [GunRun](https://github.com/deaconblue5/GunRun), whose menu
+and HDR options were the model for the ones here; and the SDL and w64devkit projects. See [NOTICE.md](NOTICE.md).
 
 <img width="1500" height="756" alt="LuckyandWildSunset" src="https://github.com/user-attachments/assets/def95401-5227-458b-aa40-496ae94d1a68" />
 

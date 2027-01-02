@@ -19,7 +19,8 @@ typedef struct {
     /* internal smoothing state */
     double wheel, gas_pos, brake_pos;
     lw_gun_state gun[2];
-    bool start1, start2, coin1, coin2, service_coin, test_mode;
+    bool start1, start2, coin1, coin2, service_coin;
+    int test_mode;       /* the machine's own menu for the operator */
     bool drugs_message;
     bool free_play;      /* keep two credits topped up automatically */
     int fp_phase;        /* free-play coin pulse state (frames) */

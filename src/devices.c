@@ -5,7 +5,7 @@
  * Back = coin.  A second controller plays Wild (player 2): right stick (or left stick)
  * aims, right trigger fires, Start = 2 player start, Back = coin.
  *
- * Racing wheel: any joystick.  A short setup (F1 > Set up racing wheel) learns which
+ * Racing wheel: any joystick.  A short setup (F1 > Controls > Wheel) learns which
  * axis is the wheel and which are the pedals, including combined or inverted pedals.
  */
 #include "lw.h"
@@ -109,7 +109,39 @@ static void stick2(SDL_GameController *g, SDL_GameControllerAxis ax, SDL_GameCon
     *x = sx * k; *y = sy * k;
 }
 
-static bool btn(SDL_GameController *g, SDL_GameControllerButton b) { return SDL_GameControllerGetButton(g, b) != 0; }
+static unsigned held[MAX_PADS];     /* by dev_hold, one bit for each button */
+static bool down(SDL_GameController *g, int b) { return SDL_GameControllerGetButton(g, (SDL_GameControllerButton)b) != 0; }
+static bool btn(SDL_GameController *g, SDL_GameControllerButton b)
+{
+    for (int p = 0; p < MAX_PADS; p++) if (pads[p] == g && held[p] >> b & 1) return false;
+    return down(g, b);
+}
+void dev_hold(void)
+{
+    for (int p = 0; p < MAX_PADS; p++) { held[p] = 0; if (pads[p]) for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) held[p] |= (unsigned)down(pads[p], b) << b; }
+}
+static void let_go(void)
+{
+    for (int p = 0; p < MAX_PADS; p++) for (int b = 0; held[p] && b < SDL_CONTROLLER_BUTTON_MAX; b++) if (!pads[p] || !down(pads[p], b)) held[p] &= ~(1u << b);
+}
+
+unsigned dev_menu_input(void)
+{
+    static const struct { int button; unsigned is; } map[] = { { SDL_CONTROLLER_BUTTON_DPAD_UP, MI_UP }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, MI_DOWN }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, MI_LEFT },
+        { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, MI_RIGHT }, { SDL_CONTROLLER_BUTTON_A, MI_ENTER }, { SDL_CONTROLLER_BUTTON_B, MI_BACK }, { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, MI_PAGE_BACK },
+        { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, MI_PAGE_ON }, { SDL_CONTROLLER_BUTTON_GUIDE, MI_MENU } };
+    unsigned m = 0;
+    for (int p = 0; p < MAX_PADS; p++) {
+        SDL_GameController *g = pads[p];
+        if (!g) continue;
+        for (int i = 0; i < (int)(sizeof map / sizeof map[0]); i++) if (down(g, map[i].button)) m |= map[i].is;
+        if (down(g, SDL_CONTROLLER_BUTTON_BACK) && down(g, SDL_CONTROLLER_BUTTON_START)) m |= MI_MENU;
+        double x = stick(g, SDL_CONTROLLER_AXIS_LEFTX), y = stick(g, SDL_CONTROLLER_AXIS_LEFTY);
+        if (fabs(x) > 0.6 && fabs(x) > fabs(y)) m |= x < 0 ? MI_LEFT : MI_RIGHT;
+        if (fabs(y) > 0.6 && fabs(y) >= fabs(x)) m |= y < 0 ? MI_UP : MI_DOWN;
+    }
+    return m;
+}
 
 typedef struct { double x, y; bool used; } aim_state;
 static aim_state aim[2] = { { 144, 110, false }, { 200, 110, false } };
@@ -179,6 +211,7 @@ static double pad_value(SDL_GameController *g, int action)
 void dev_apply(lw_controls *c, double dt, bool blocked, int ymin, int ymax)
 {
     snprintf(status, sizeof status, "%d controller(s)%s", dev_pad_count(), wheel ? ", wheel" : "");
+    let_go();
     if (blocked) return;
     for (int p = 0; p < MAX_PADS; p++) {
         SDL_GameController *g = pads[p];
@@ -350,7 +383,7 @@ static const char *input_name(int code)
     return "?";
 }
 
-/* for the menu, where there is little room */
+/* where there is little room */
 static const char *short_name(int code)
 {
     if (code == PAD_LT) return "LT";
@@ -362,13 +395,16 @@ static const char *short_name(int code)
     return input_name(code);
 }
 
-/* If not all of them fit into n, only whole names, and "..." for the others */
+/* If not all of them fit into n, their short names.  If that is still too long, only whole names, and "..." for the others */
 void pad_map_describe(int a, char *out, size_t n)
 {
-    char all[64] = ""; const size_t dots = strlen(" / ...");
-    for (int i = 0; i < 3; i++) if (dcfg.pad_map[a][i] >= 0) {
-        size_t l = strlen(all);
-        snprintf(all + l, sizeof all - l, "%s%s", l ? " / " : "", short_name(dcfg.pad_map[a][i]));
+    char all[80] = ""; const size_t dots = strlen(" / ...");
+    for (int brief = 0; brief < 2 && (!brief || strlen(all) >= n); brief++) {
+        all[0] = 0;
+        for (int i = 0; i < 3; i++) if (dcfg.pad_map[a][i] >= 0) {
+            size_t l = strlen(all);
+            snprintf(all + l, sizeof all - l, "%s%s", l ? " / " : "", (brief ? short_name : input_name)(dcfg.pad_map[a][i]));
+        }
     }
     if (strlen(all) >= n && n > dots) {
         size_t end = n - 1 - dots;
@@ -388,6 +424,7 @@ static int any_input(void)
         if (stick(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.6) return PAD_RT;
         for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
             if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) continue;  /* steering */
+            if (b == SDL_CONTROLLER_BUTTON_GUIDE) continue;     /* opens the options menu */
             if (btn(g, (SDL_GameControllerButton)b)) return b;
         }
     }
@@ -607,7 +644,7 @@ int wiz_lines(const char **out, char bufs[6][160])
         if (pick_dev < 0 && !dcfg.wheel_guid[0]) { snprintf(bufs[n], 160, "No wheel or joystick was found."); out[n] = bufs[n]; n++; break; }
         snprintf(bufs[n], 160, "Wheel ready: %s", dcfg.wheel_name); out[n] = bufs[n]; n++;
         snprintf(bufs[n], 160, "Wheel axis %d, gas axis %d, brake axis %d", dcfg.wheel_axis, dcfg.gas_axis, dcfg.brake_axis); out[n] = bufs[n]; n++;
-        snprintf(bufs[n], 160, "Change \"Wheel sensitivity\" in F1 if the car turns too much or too little."); out[n] = bufs[n]; n++;
+        snprintf(bufs[n], 160, "Change \"Sensitivity\" in F1 > Controls if the car turns too much or too little."); out[n] = bufs[n]; n++;
         break;
     }
     if (status[0] && wstep != W_DONE && strstr(status, "No ") == status) { out[n] = status; n++; }
@@ -665,7 +702,7 @@ void dev_save(FILE *f)
         for (char *q = key; *q; q++) *q = (char)tolower((unsigned char)*q);
         fprintf(f, "%s=%d,%d,%d\n", key, dcfg.pad_map[a][0], dcfg.pad_map[a][1], dcfg.pad_map[a][2]);
     }
-    fprintf(f, "[wheel]\n; set up from F1 > Set up racing wheel\nwheel_guid=%s\nwheel_name=%s\nwheel_sens=%.2f\n", dcfg.wheel_guid, dcfg.wheel_name, dcfg.wheel_sens);
+    fprintf(f, "[wheel]\n; set up from F1 > Controls > Wheel\nwheel_guid=%s\nwheel_name=%s\nwheel_sens=%.2f\n", dcfg.wheel_guid, dcfg.wheel_name, dcfg.wheel_sens);
     fprintf(f, "wheel_axis=%d\nwheel_min=%d\nwheel_max=%d\nwheel_center=%d\n", dcfg.wheel_axis, dcfg.wheel_min, dcfg.wheel_max, dcfg.wheel_center);
     fprintf(f, "gas_axis=%d\ngas_rest=%d\ngas_full=%d\nbrake_axis=%d\nbrake_rest=%d\nbrake_full=%d\n",
             dcfg.gas_axis, dcfg.gas_rest, dcfg.gas_full, dcfg.brake_axis, dcfg.brake_rest, dcfg.brake_full);

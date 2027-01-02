@@ -3,6 +3,7 @@
 #include "input.h"
 #include "font.h"
 #include "devices.h"
+#include "front.h"
 #include <SDL.h>
 #ifdef _WIN32
 #include <SDL_syswm.h>
@@ -35,51 +36,11 @@ int  lw_video_scale(void);
 int  lw_sound_buffered(void);
 void lw_sound_set_frame_samples(double n);
 bool lw_mcu_present(void);
-#ifdef _WIN32
-void rawgun_init(void *hwnd);
-void rawgun_message(void *hwnd, unsigned msg, Uint64 wp, Sint64 lp);
-int  rawgun_get(int player, int *sx, int *sy, bool *trigger);  /* screen coords; returns 1 if assigned */
-void rawgun_reset_assignments(void);
-int  rawgun_count(void);
-#endif
 
 /* ================================================================== */
 /* settings                                                            */
 /* ================================================================== */
-typedef struct {
-    int internal_scale;     /* 0 = auto */
-    int fullscreen;
-    int window_scale;       /* window size multiple of 288x224 (4:3 corrected) */
-    int aspect;             /* 0 = 4:3 arcade monitor, 1 = square pixels, 2 = stretch, 3 = 16:9 with more to see at the sides */
-    int smooth;             /* linear filtering for the final scale */
-    int vsync;
-    int volume;             /* 0..100 */
-    int mute_unfocused;
-    int pause_unfocused;
-    int gun_mode;           /* 0 = mouse, 1 = two Sinden/absolute guns (raw input) */
-    int sinden_border;      /* 0 = off, else thickness in tenths of a percent of screen height */
-    int show_cursor;
-    int drugs_message;
-    double steer_speed;
-    int show_fps;
-    int renderer;           /* 0 = GPU (OpenGL), 1 = CPU */
-    int game_speed;         /* 0 = match display refresh (smooth), 1 = exact arcade 60.61 Hz */
-    int fps_cap;            /* display rate: 0 = VSync, 1 = 60, 2 = 120, 3 = 144, 4 = unlimited, 5 = one picture per game frame */
-    int free_play;          /* keep credits topped up automatically */
-    int hide_crosshair;     /* don't draw the game's crosshairs (for light guns) */
-    int state_slot;         /* save state slot 1-9 */
-    char shader[260];       /* "off", a preset from the list in shader.c, or a file in the shaders folder */
-    int shader_picture;     /* what it gets: 0 = Arcade, 1 = HD */
-    int screen_curve;       /* flat or curved, for the shaders that can do both */
-    int hdr;                /* HDR_OFF, HDR_SUBTLE, HDR_STRONG */
-    int hdr_peak;           /* nits, 0 = Auto: 1000, or the screen's own peak if that is lower, but at least 400 */
-    int hdr_paper;          /* nits */
-    int hdr_contrast;       /* 0-10 */
-    int hdr_wide;           /* the game's colours are P3, not sRGB */
-    char rom_path[1024];
-} settings_t;
-
-static settings_t cfg = {
+settings_t cfg = {
     .internal_scale = 0, .fullscreen = 0, .window_scale = 3, .aspect = 0,
     .smooth = 0, .vsync = 1, .volume = 100, .mute_unfocused = 1, .pause_unfocused = 0,
     .gun_mode = 0, .sinden_border = 0, .show_cursor = 0, .drugs_message = 1, .steer_speed = 3.0,
@@ -101,18 +62,13 @@ static void trim(char *s)
     size_t l = strlen(s); while (l && isspace((unsigned char)s[l - 1])) s[--l] = 0;
 }
 
-static const int peaks[] = { 0 /* Auto */, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600, 2000, 3000, 4000 }, papers[] = { 80, 100, 120, 150, 200, 250, 300, 350, 400, 500, 600 };
-#define PEAKS (int)(sizeof peaks / sizeof peaks[0])
-#define PAPERS (int)(sizeof papers / sizeof papers[0])
+const int peaks[PEAKS] = { 0, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600, 2000, 3000, 4000 }, papers[PAPERS] = { 80, 100, 120, 150, 200, 250, 300, 350, 400, 500, 600 };
 
-/* the value of the list (n long) that is nearest to v (dir 0), or the next one above or below it, in a circle */
-static int from_list(const int *list, int n, int v, int dir)
+int nearest(const int *list, int n, int v)
 {
-    int k = dir > 0 ? 0 : n - 1;
-    if (dir > 0) { for (int i = n - 1; i >= 0; i--) if (list[i] > v) k = i; }
-    else if (dir < 0) { for (int i = 0; i < n; i++) if (list[i] < v) k = i; }
-    else for (int i = 0; i < n; i++) if (abs(list[i] - v) < abs(list[k] - v)) k = i;
-    return list[k];
+    int k = 0;
+    for (int i = 1; i < n; i++) if (abs(list[i] - v) < abs(list[k] - v)) k = i;
+    return k;
 }
 
 static void load_settings(void)
@@ -140,8 +96,8 @@ static void load_settings(void)
     fclose(f);
     if (cfg.hdr < HDR_OFF || cfg.hdr > HDR_STRONG) cfg.hdr = HDR_OFF;
     if (cfg.hdr_contrast < 0 || cfg.hdr_contrast > 10) cfg.hdr_contrast = 5;
-    if (cfg.hdr_peak) cfg.hdr_peak = from_list(peaks, PEAKS, cfg.hdr_peak, 0);
-    cfg.hdr_paper = from_list(papers, PAPERS, cfg.hdr_paper, 0);
+    if (cfg.hdr_peak) cfg.hdr_peak = peaks[1 + nearest(peaks + 1, PEAKS - 1, cfg.hdr_peak)];
+    cfg.hdr_paper = papers[nearest(papers, PAPERS, cfg.hdr_paper)];
     if (!have_cap) cfg.fps_cap = cfg.vsync ? 0 : 4;
     if (!new_format) cfg.smooth = 0;   /* settings from the first test build: switch to the new Sharp default */
 }
@@ -225,9 +181,12 @@ static void load_controls(void)
     fclose(f);
 }
 
+/* What is still down from the menu does nothing in the game until it is let go: Enter is Start as well, and the mouse button the trigger */
+static SDL_Scancode menu_used, held_key; static bool held_mouse;
+
 static bool action_down(const Uint8 *ks, int a)
 {
-    for (int i = 0; i < MAX_BIND; i++) if (binds[a][i] != SDL_SCANCODE_UNKNOWN && ks[binds[a][i]]) return true;
+    for (int i = 0; i < MAX_BIND; i++) if (binds[a][i] != SDL_SCANCODE_UNKNOWN && binds[a][i] != held_key && ks[binds[a][i]]) return true;
     return false;
 }
 
@@ -240,13 +199,13 @@ static SDL_Texture *tex, *font_tex;
 static int tex_w, tex_h;
 static lw_roms roms;
 static lw_machine machine;
-static lw_controls ctl;
-static bool menu_open, paused, focused = true, quit;
+lw_controls ctl;
+static bool paused, focused = true, quit;
 static char osd_text[256]; static Uint32 osd_until;
 static SDL_Rect game_rect;
 static int auto_scale = 4;
 static double fps_measured, fps_display = 60, fps_game = 60;
-static bool use_gl, gpu_ok;
+static bool use_gl; bool gpu_ok;
 static SDL_GLContext glctx;
 static unsigned gpu_tex, cpu_tex;
 static bool hdr_on;
@@ -256,11 +215,12 @@ static void out_size(int *w, int *h)
     if (use_gl) SDL_GL_GetDrawableSize(win, w, h); else SDL_GetRendererOutputSize(ren, w, h);
 }
 
-static void osd(const char *fmt, ...)
+void osd(const char *fmt, ...)
 {
     va_list ap; va_start(ap, fmt); vsnprintf(osd_text, sizeof osd_text, fmt, ap); va_end(ap);
     osd_until = SDL_GetTicks() + 2500;
 }
+const char *osd_now(void) { return osd_text[0] && SDL_GetTicks() < osd_until ? osd_text : NULL; }
 
 static void error_box(const char *msg)
 {
@@ -358,9 +318,9 @@ static void state_path(char *p, size_t n, int slot, bool tmp)
     char name[64]; snprintf(name, sizeof name, "states/slot%d.lws%s", slot, tmp ? ".tmp" : "");
     path_in_base(p, n, name);
 }
-static bool state_exists(int slot) { char p[1100]; state_path(p, sizeof p, slot, false); FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
+bool state_exists(int slot) { char p[1100]; state_path(p, sizeof p, slot, false); FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
 static bool new_frame; static int steps;       /* steps: frames to run even if the game is paused */
-static void save_state(void)
+void save_state(void)
 {
     u8 *buf; size_t len;
     if (!lw_state_save(&machine, &buf, &len)) { osd("Could not save state"); return; }
@@ -379,7 +339,7 @@ static void save_state(void)
     }
     if (ok) osd("Saved state to slot %d", cfg.state_slot); else { remove(t); osd("Could not write the save state file"); }
 }
-static void load_state(void)
+void load_state(void)
 {
     char p[1100]; state_path(p, sizeof p, cfg.state_slot, false);
     FILE *f = fopen(p, "rb");
@@ -393,7 +353,7 @@ static void load_state(void)
     if (ok) { ctl.fp_phase = 0; new_frame = true; steps = lw_video_margin() ? 2 : 1; osd("Loaded state from slot %d", cfg.state_slot); }
     else osd("Slot %d is from a different version and can't be loaded", cfg.state_slot);
 }
-static void next_slot(int dir)
+void next_slot(int dir)
 {
     cfg.state_slot = (cfg.state_slot - 1 + 9 + dir) % 9 + 1;
     osd("State slot %d%s", cfg.state_slot, state_exists(cfg.state_slot) ? "" : " (empty)");
@@ -429,9 +389,10 @@ static void shader_off(const char *why)
     snprintf(cfg.shader, sizeof cfg.shader, "off"); shader_failed = false; shader = 0;
     save_settings();
 }
+const char *shader_trouble(void) { return shader_failed ? shd_problem() : NULL; }
 static void drop_failed_shader(void) { if (shader_failed) shader_off(shd_problem()); }
 
-static int own_scale(void) { return cfg.internal_scale > 0 ? cfg.internal_scale : auto_scale; }
+int own_scale(void) { return cfg.internal_scale > 0 ? cfg.internal_scale : auto_scale; }
 static bool shader_hd(void) { return cfg.shader_picture && !shd_arcade_only(shader); }
 /* a shader gets 224 lines: the game's own, or ten times as many, which shader.c puts together again */
 static int effective_scale(void) { return !shader ? own_scale() : shader_hd() ? SHD_HD_SCALE : 1; }
@@ -497,11 +458,11 @@ static void draw_text_sdl(int x, int y, int scale, u32 rgb, const char *s)
     }
 }
 
-static void draw_text(int x, int y, int scale, u32 rgb, const char *s)
+void draw_text(int x, int y, int scale, u32 rgb, const char *s)
 {
     if (use_gl) glp_text(x, y, scale, rgb, s); else draw_text_sdl(x, y, scale, rgb, s);
 }
-static void fill_rect(int x, int y, int w, int h, u32 argb)
+void fill_rect(int x, int y, int w, int h, u32 argb)
 {
     if (use_gl) { glp_fill(x, y, w, h, argb); return; }
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -602,11 +563,12 @@ static void *window_handle(void)
 }
 
 /* in nits.  Below the lowest value of the list is not believed: now and then Windows says far too little */
-static int hdr_peak(void)
+int auto_peak(void)
 {
     int can = hdr_screen_peak();
-    return cfg.hdr_peak ? cfg.hdr_peak : !can || can > 1000 ? 1000 : can < peaks[1] ? peaks[1] : can;
+    return !can || can > 1000 ? 1000 : can < peaks[1] ? peaks[1] : can;
 }
+static int hdr_peak(void) { return cfg.hdr_peak ? cfg.hdr_peak : auto_peak(); }
 
 /* onto the disk, and not only into Windows' memory: after a restart of the driver the PC may crash next, and the file would be empty then */
 static void keep_on_disk(const char *path)
@@ -657,7 +619,7 @@ static void sync_hdr(void)
     if (glctx && gl_tells && ((was && !hdr_on) || lwgl_known_lost() || SDL_GetTicks() - last > 500)) { last = SDL_GetTicks(); if (lwgl_lost() | hdr_card_gone()) driver_restarted(); }
 }
 
-static void window_size_for_scale(int s, int *w, int *h)
+void window_size_for_scale(int s, int *w, int *h)
 {
     *h = LW_VIS_H * s;
     *w = cfg.aspect == 1 ? LW_VIS_W * s : cfg.aspect == 3 ? (*h * 16 + 8) / 9 : (*h * 4 + 2) / 3;
@@ -681,215 +643,58 @@ static void apply_cursor(void)
 }
 
 /* ================================================================== */
-/* menu                                                                 */
+/* for the menu (menu.c)                                                */
 /* ================================================================== */
-enum { M_RENDER, M_CORE, M_RES, M_FULL, M_WIN, M_ASPECT, M_SMOOTH, M_SHADER, M_SHPIC, M_CURVE, M_HDR, M_HDRPEAK, M_HDRPAPER, M_HDRCONTRAST, M_HDRWIDE, M_VSYNC, M_SPEED, M_FPS, M_VOL, M_MUTE, M_PAUSE,
-       M_GUNMODE, M_BORDER, M_CURSOR, M_CROSSHAIR, M_ASSIGN, M_AIM, M_AIMSPD, M_PADMAP, M_RUMBLE, M_WHEEL, M_WHEELSENS, M_FFB, M_STEER, M_FREEPLAY, M_DRUGS, M_SLOT, M_SAVE, M_LOAD, M_TEST, M_RESET, M_QUIT, M_COUNT };
-static int menu_sel;
-static bool in_menu(int i) { return cfg.hdr || i < M_HDRPEAK || i > M_HDRWIDE; }
-static void menu_move(int dir) { do menu_sel = (menu_sel + M_COUNT + dir) % M_COUNT; while (!in_menu(menu_sel)); }
-
-static void menu_label(int i, char *out, size_t n)
-{
-    int s = own_scale(), sh = shd_find(cfg.shader); const char *off = shader ? ", when Shader is Off" : "";
-    switch (i) {
-    case M_RENDER: snprintf(out, n, "Renderer              %s", cfg.renderer == 0 ? (gpu_ok ? "GPU (OpenGL)" : "GPU (not available)") : "CPU"); break;
-    case M_CORE: snprintf(out, n, "68000 code            %s", !lw_recomp_available() ? "Interpreted (not in this build)" : lw_recomp_enabled ? "Recompiled (native C)" : "Interpreted (Musashi)"); break;
-    case M_SPEED: snprintf(out, n, "Game speed            %s", cfg.game_speed ? "Exact arcade (60.61 Hz)" : "Match display (smooth)"); break;
-    case M_RES:
-        if (cfg.internal_scale == 0) snprintf(out, n, "Internal resolution   Auto (%dx = %dx%d)%s", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, off);
-        else snprintf(out, n, "Internal resolution   %dx = %dx%d%s", s, (LW_VIS_W + 2 * lw_video_margin()) * s, LW_VIS_H * s, off);
-        break;
-    case M_FULL: snprintf(out, n, "Fullscreen            %s", cfg.fullscreen ? "On (borderless)" : "Off"); break;
-    case M_WIN: { int w, h; window_size_for_scale(cfg.window_scale, &w, &h); snprintf(out, n, "Window size           %dx%d", w, h); break; }
-    case M_ASPECT: snprintf(out, n, "Aspect ratio          %s", cfg.aspect == 0 ? "4:3 (arcade monitor)" : cfg.aspect == 1 ? "Square pixels" : cfg.aspect == 2 ? "Stretch to fill" : "16:9 widescreen"); break;
-    case M_SMOOTH: snprintf(out, n, "Final scaling         %s%s", cfg.smooth ? "Smooth" : "Sharp (nearest)", off); break;
-    case M_SHADER: snprintf(out, n, "Shader                %.*s%s", shader_failed ? 24 : 40, sh < 0 ? cfg.shader : shd_name(sh), shader_failed ? " (does not work)" : shd_moves(sh) ? " (not for light guns)" : ""); break;
-    case M_SHPIC: { int w = LW_VIS_W + 2 * lw_video_margin(); bool hd = cfg.shader_picture && !shd_arcade_only(sh);
-        snprintf(out, n, "Shader picture        %s (%dx%d)%s", hd ? "HD" : "Arcade", hd ? w * SHD_HD_SCALE / 2 : w, LW_VIS_H, shd_arcade_only(sh) ? ", always with this shader" : ""); break; }
-    case M_CURVE: if (shd_own(sh)) snprintf(out, n, "Screen curve          As in your own preset (light guns: flat)");
-        else snprintf(out, n, "Screen curve          %s (%s)", cfg.screen_curve ? "On" : "Off", sh > 0 && !shd_has_curve(sh) ? "this shader has none" : cfg.screen_curve ? "not for light guns" : "On: not for light guns"); break;
-    case M_HDR: { static const char *c[3] = { "Off", "Subtle", "Strong" }, *why[4] = { "", " (off in Windows)", " (not on this screen)", " (does not work)" };
-        snprintf(out, n, "HDR                   %s%s", c[cfg.hdr], why[hdr_state()]); break; }
-    case M_HDRPEAK: snprintf(out, n, cfg.hdr_peak ? "HDR peak brightness   %d nits" : "HDR peak brightness   Auto (%d nits)", hdr_peak()); break;
-    case M_HDRPAPER: snprintf(out, n, "HDR paper white       %d nits", cfg.hdr_paper); break;
-    case M_HDRCONTRAST: snprintf(out, n, "HDR contrast          %d", cfg.hdr_contrast); break;
-    case M_HDRWIDE: snprintf(out, n, "HDR wide colours      %s", cfg.hdr_wide ? "On" : "Off"); break;
-    case M_VSYNC: { static const char *c[6] = { "VSync (monitor rate)", "60 fps", "120 fps", "144 fps", "Unlimited", "Game rate (G-Sync / FreeSync)" };
-        snprintf(out, n, "Display frame rate    %s", c[cfg.fps_cap % 6]); break; }
-    case M_CROSSHAIR: snprintf(out, n, "Crosshairs            %s", cfg.hide_crosshair ? "Hidden (light gun)" : "Shown"); break;
-    case M_PADMAP: { char f2[22]; pad_map_describe(PA_FIRE, f2, sizeof f2);      /* the line has room for 64 characters */
-        snprintf(out, n, "Controller buttons    Fire: %s  (Enter remap)", f2); break; }
-    case M_RUMBLE: snprintf(out, n, "Controller rumble     %s", dcfg.rumble == 0 ? "Off" : dcfg.rumble == 1 ? "Light" : "Strong"); break;
-    case M_FFB: snprintf(out, n, "Wheel force feedback  %s", dcfg.wheel_ffb == 0 ? "Off" : dcfg.wheel_ffb == 1 ? "Light" : dcfg.wheel_ffb == 2 ? "Medium" : "Strong"); break;
-    case M_FPS: snprintf(out, n, "Show FPS              %s", cfg.show_fps ? "On" : "Off"); break;
-    case M_VOL: snprintf(out, n, "Volume                %d%%", cfg.volume); break;
-    case M_MUTE: snprintf(out, n, "Mute when unfocused   %s", cfg.mute_unfocused ? "On" : "Off"); break;
-    case M_PAUSE: snprintf(out, n, "Pause when unfocused  %s", cfg.pause_unfocused ? "On" : "Off"); break;
-    case M_GUNMODE: snprintf(out, n, "Gun mode              %s", cfg.gun_mode ? "Two Sinden guns" : "Mouse / one Sinden gun"); break;
-    case M_BORDER: snprintf(out, n, "Sinden border         %s", cfg.sinden_border ? (cfg.sinden_border <= 10 ? "Thin" : cfg.sinden_border <= 20 ? "Medium" : "Thick") : "Off"); break;
-    case M_CURSOR: snprintf(out, n, "Windows cursor        %s", cfg.show_cursor ? "Shown" : "Hidden"); break;
-#ifdef _WIN32
-    case M_ASSIGN: snprintf(out, n, "Re-assign Sinden guns (%d found)", rawgun_count()); break;
-#else
-    case M_ASSIGN: snprintf(out, n, "Re-assign Sinden guns"); break;
-#endif
-    case M_AIM: snprintf(out, n, "Controller aiming     %s", dcfg.aim_mode ? "Stick position = crosshair" : "Stick moves crosshair"); break;
-    case M_AIMSPD: snprintf(out, n, "Controller aim speed  %.2f", dcfg.aim_speed); break;
-    case M_WHEEL: if (dcfg.wheel_guid[0]) snprintf(out, n, "Racing wheel          %.30s%s  (Enter: set up again, Left: remove)", dcfg.wheel_name, dev_wheel_connected() ? "" : " - not connected");
-                  else snprintf(out, n, "Racing wheel          Not set up  (Enter: set up)"); break;
-    case M_WHEELSENS: snprintf(out, n, "Wheel sensitivity     %.2f", dcfg.wheel_sens); break;
-    case M_STEER: snprintf(out, n, "Keyboard steering     %.1f", cfg.steer_speed); break;
-    case M_DRUGS: snprintf(out, n, "\"Winners Don't Use Drugs\" %s", cfg.drugs_message ? "Shown" : "Hidden"); break;
-    case M_FREEPLAY: snprintf(out, n, "Free play             %s", cfg.free_play ? "On (just press Start)" : "Off (insert coins)"); break;
-    case M_SLOT: snprintf(out, n, "Save state slot       %d%s", cfg.state_slot, state_exists(cfg.state_slot) ? "" : " (empty)"); break;
-    case M_SAVE: snprintf(out, n, "Save state            (F5)"); break;
-    case M_LOAD: snprintf(out, n, "Load state            (F7)"); break;
-    case M_TEST: snprintf(out, n, "Service / test mode   %s", ctl.test_mode ? "On" : "Off"); break;
-    case M_RESET: snprintf(out, n, "Reset game"); break;
-    case M_QUIT: snprintf(out, n, "Quit"); break;
-    }
-}
-
-static void game_reset(void)
+void game_reset(void)
 {
     lw_machine_reset(&machine);
     osd("Game reset");
 }
+void end_game(void) { quit = true; }
 
-static void open_menu(void)
+/* Not over the Sinden border, or the guns would lose the screen */
+SDL_Rect menu_area(void)
 {
-    menu_open = true; apply_cursor();
-    shd_scan();                                 /* a preset may have come or gone */
-    if (shader && (shader = shd_find(cfg.shader)) < 0) use_shader();
-}
-static void close_menu(void)
-{
-    menu_open = false; apply_cursor();
-    if (shader_due) use_shader();
-    drop_failed_shader();
-}
-
-static void menu_change(int i, int dir)
-{
-    switch (i) {
-    case M_RENDER: cfg.renderer = !cfg.renderer; lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); if (!steps) steps = 1; break;      /* the other one has no picture yet */
-    case M_SPEED: cfg.game_speed = !cfg.game_speed; break;
-    case M_CORE: lw_recomp_enabled = !lw_recomp_enabled; osd("68000 code: %s", lw_recomp_enabled ? "recompiled" : "interpreted"); break;
-    case M_RES: cfg.internal_scale += dir; if (cfg.internal_scale < 0) cfg.internal_scale = 10; if (cfg.internal_scale > 10) cfg.internal_scale = 0; break;
-    case M_FULL: set_fullscreen(!cfg.fullscreen); break;
-    case M_WIN: cfg.window_scale += dir; if (cfg.window_scale < 1) cfg.window_scale = 1; if (cfg.window_scale > 9) cfg.window_scale = 9; if (!cfg.fullscreen) set_fullscreen(0); break;
-    case M_ASPECT: cfg.aspect = (cfg.aspect + 4 + dir) % 4; break;
-    case M_SMOOTH: cfg.smooth = !cfg.smooth; break;
-    case M_SHADER: { int k = shd_count(), at = shd_find(cfg.shader); snprintf(cfg.shader, sizeof cfg.shader, "%s", shd_id(((at < 0 ? 0 : at) + k + dir) % k));
-        shader_failed = false; shader_due = SDL_GetTicks() + 200; shader_began = 0; break; }
-    case M_SHPIC: cfg.shader_picture = !cfg.shader_picture; break;
-    case M_CURVE: if (!shd_own(shd_find(cfg.shader))) { cfg.screen_curve = !cfg.screen_curve; use_shader(); } break;
-    case M_HDR: cfg.hdr = (cfg.hdr + 3 + dir) % 3; break;
-    case M_HDRPEAK: cfg.hdr_peak = from_list(peaks, PEAKS, cfg.hdr_peak, dir); break;
-    case M_HDRPAPER: cfg.hdr_paper = from_list(papers, PAPERS, cfg.hdr_paper, dir); break;
-    case M_HDRCONTRAST: cfg.hdr_contrast = (cfg.hdr_contrast + 11 + dir) % 11; break;
-    case M_HDRWIDE: cfg.hdr_wide = !cfg.hdr_wide; break;
-    case M_VSYNC: cfg.fps_cap = (cfg.fps_cap + 6 + dir) % 6; cfg.vsync = want_vsync();
-        if (use_gl) SDL_GL_SetSwapInterval(cfg.vsync); else SDL_RenderSetVSync(ren, cfg.vsync); break;
-    case M_FPS: cfg.show_fps = !cfg.show_fps; break;
-    case M_CROSSHAIR: cfg.hide_crosshair = !cfg.hide_crosshair; lw_hide_crosshair = cfg.hide_crosshair; break;
-    case M_PADMAP: if (dir < 0) { map_reset_defaults(); osd("Controller buttons back to defaults"); }
-                   else { map_start(); if (map_active()) close_menu(); else osd("No controller connected"); } break;
-    case M_RUMBLE: dcfg.rumble = (dcfg.rumble + 3 + dir) % 3; break;
-    case M_FFB: dcfg.wheel_ffb = (dcfg.wheel_ffb + 4 + dir) % 4; break;
-    case M_VOL: cfg.volume += dir * 10; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 100) cfg.volume = 100; break;
-    case M_MUTE: cfg.mute_unfocused = !cfg.mute_unfocused; break;
-    case M_PAUSE: cfg.pause_unfocused = !cfg.pause_unfocused; break;
-    case M_GUNMODE: cfg.gun_mode = !cfg.gun_mode; break;
-    case M_BORDER: { static const int steps[4] = { 0, 10, 20, 35 }; int k = 0; for (int j = 0; j < 4; j++) if (steps[j] == cfg.sinden_border) k = j;
-        k = (k + 4 + dir) % 4; cfg.sinden_border = steps[k]; break; }
-    case M_CURSOR: cfg.show_cursor = !cfg.show_cursor; break;
-#ifdef _WIN32
-    case M_ASSIGN: rawgun_reset_assignments(); osd("Pull the trigger on Lucky's gun first, then Wild's"); break;
-#endif
-    case M_AIM: dcfg.aim_mode = !dcfg.aim_mode; break;
-    case M_AIMSPD: dcfg.aim_speed += dir * 0.25; if (dcfg.aim_speed < 0.25) dcfg.aim_speed = 0.25; if (dcfg.aim_speed > 3) dcfg.aim_speed = 3; break;
-    case M_WHEEL: if (dir < 0) { wiz_clear(); osd("Racing wheel setup removed"); } else { close_menu(); wiz_start(); } break;
-    case M_WHEELSENS: dcfg.wheel_sens += dir * 0.25; if (dcfg.wheel_sens < 0.5) dcfg.wheel_sens = 0.5; if (dcfg.wheel_sens > 4) dcfg.wheel_sens = 4; break;
-    case M_STEER: cfg.steer_speed += dir * 0.5; if (cfg.steer_speed < 1) cfg.steer_speed = 1; if (cfg.steer_speed > 8) cfg.steer_speed = 8; break;
-    case M_DRUGS: cfg.drugs_message = !cfg.drugs_message; break;
-    case M_FREEPLAY: cfg.free_play = !cfg.free_play; break;
-    case M_SLOT: cfg.state_slot = (cfg.state_slot - 1 + 9 + dir) % 9 + 1; break;
-    case M_SAVE: save_state(); close_menu(); break;
-    case M_LOAD: load_state(); close_menu(); break;
-    case M_TEST: ctl.test_mode = !ctl.test_mode; break;
-    case M_RESET: game_reset(); close_menu(); break;
-    case M_QUIT: quit = true; break;
-    }
-    save_settings();
+    SDL_Rect all = { 0, 0, 0, 0 }; out_size(&all.w, &all.h);
+    return cfg.sinden_border > 0 ? game_rect : all;
 }
 
 /* The black behind menu and text, a little see-through.  In HDR less so: something at the peak must not shine through it more than white does in SDR */
-static u32 behind_text(u32 alpha)
+u32 behind_text(u32 alpha)
 {
     double white = cfg.hdr_paper < hdr_peak() ? (double)cfg.hdr_paper / hdr_peak() : 1;
     return (hdr_on ? 255 - (u32)((255 - alpha) * pow(white, 1 / 2.2)) : alpha) << 24;
 }
 
-/* one line about the HDR option that is selected, or what is wrong with HDR */
-static bool about_hdr(char *out, size_t n)
+const char *hdr_trouble(void)
 {
-    static const char *look[3] = { "HDR Off: the picture as ever", "HDR: only the brightest things get brighter than white", "HDR: explosions and other bright things get much brighter" };
-    if (menu_sel < M_HDR || menu_sel > M_HDRWIDE) return false;
-    if (hdr_state() != HDR_FINE) { snprintf(out, n, "%s", hdr_problem()); return true; }
-    if (cfg.hdr && use_gl && just_back(HDR_BACK)) { snprintf(out, n, "The graphics driver was restarted.  HDR comes back by itself"); return true; }
-    switch (menu_sel) {
-    case M_HDR: snprintf(out, n, "%s", look[cfg.hdr]); break;
-    case M_HDRPEAK: snprintf(out, n, hdr_screen_peak() ? "The brightest your screen can show.  It says %d nits" : "The brightest your screen can show", hdr_screen_peak()); break;
-    case M_HDRPAPER: snprintf(out, n, "How bright white is, and with it the whole picture"); break;
-    case M_HDRCONTRAST: snprintf(out, n, "More makes the dark parts darker.  5 is normal"); break;
-    default: snprintf(out, n, "On: stronger colours than the game had (P3)"); break;
-    }
-    return true;
+    if (hdr_state() != HDR_FINE) return hdr_problem();
+    return cfg.hdr && use_gl && just_back(HDR_BACK) ? "The graphics driver was restarted.  HDR comes back by itself" : NULL;
 }
 
-static void draw_menu(void)
+void menu_changed(void)
 {
-    int w, h; out_size(&w, &h);
-    int list[M_COUNT], count = 0, sel = 0;
-    for (int i = 0; i < M_COUNT; i++) if (in_menu(i)) { if (i == menu_sel) sel = count; list[count++] = i; }
-    /* largest text size that fits; scroll the list if even the smallest does not */
-    int sc = 3;
-    while (sc > 1 && ((count + 5) * 17 * sc > h * 0.94 || 64 * 9 * sc > w * 0.96)) sc--;
-    int lh = 17 * sc, mw = 64 * 9 * sc;
-    if (mw > w - 8) mw = w - 8;
-    int rows = count;
-    int max_rows = (int)(h * 0.94) / lh - 5;
-    if (max_rows < 3) max_rows = 3;
-    if (rows > max_rows) rows = max_rows;
-    static int first;
-    if (sel < first) first = sel;
-    if (sel >= first + rows) first = sel - rows + 1;
-    if (first > count - rows) first = count - rows;
-    if (first < 0) first = 0;
-    int mh = (rows + 5) * lh;
-    int x0 = (w - mw) / 2, y0 = (h - mh) / 2;
-    fill_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, behind_text(0xd7));
-    outline_rect(x0 - 12 * sc, y0 - 8 * sc, mw + 24 * sc, mh + 16 * sc, 0xffffc828);
-    draw_text(x0, y0, sc, 0xffc828, "LUCKY & WILD  -  OPTIONS");
-    for (int r = 0; r < rows; r++) {
-        int i = list[first + r];
-        char lab[160]; menu_label(i, lab, sizeof lab);
-        int y = y0 + (r + 2) * lh;
-        if (i == menu_sel) fill_rect(x0 - 4 * sc, y - 1 * sc, mw + 8 * sc, lh, 0x46ffc828);
-        draw_text(x0, y, sc, i == menu_sel ? 0xffffff : 0xb8b8b8, lab);
+    apply_cursor();
+    if (menu_open) {
+        osd_until = 0;
+        shd_scan();                                 /* a preset may have come or gone */
+        if (shader && (shader = shd_find(cfg.shader)) < 0) use_shader();
+        return;
     }
-    if (first > 0) draw_text(x0 + mw - 9 * sc, y0 + 1 * lh, sc, 0xffc828, "^");
-    if (first + rows < count) draw_text(x0 + mw - 9 * sc, y0 + (rows + 2) * lh, sc, 0xffc828, "v");
-    int sh = shd_find(cfg.shader), room = mw / (9 * sc); char about[260];      /* the shader, in one line, or HDR */
-    bool hdr = about_hdr(about, sizeof about), bad = hdr ? hdr_state() != HDR_FINE : shader_failed;
-    if (hdr) {}
-    else if (shader_failed) snprintf(about, sizeof about, "%s", shd_problem());
-    else snprintf(about, sizeof about, "%s: %s", sh > 0 ? shd_name(sh) : "Shader Off", shd_about(sh));
-    if (room < (int)sizeof about) about[room] = 0;
-    draw_text(x0, y0 + (rows + 2) * lh + 4 * sc, sc, bad ? 0xff8866 : 0xffffaa, about);
-    draw_text(x0, y0 + (rows + 3) * lh + 4 * sc, sc, 0x88aaff, "Up/Down select   Left/Right change   F1/Esc close");
+    if (shader_due) use_shader();
+    drop_failed_shader();
+    held_key = menu_used; held_mouse = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0; dev_hold();
+}
+
+void settings_changed(const settings_t *old)
+{
+    if (cfg.fullscreen != old->fullscreen || (!cfg.fullscreen && cfg.window_scale != old->window_scale)) set_fullscreen(cfg.fullscreen);
+    if (cfg.renderer != old->renderer) { lw_video_set_gpu(cfg.renderer == 0 && gpu_ok); if (!steps) steps = 1; }      /* the other one has no picture yet */
+    if (cfg.fps_cap != old->fps_cap) { cfg.vsync = want_vsync(); if (use_gl) SDL_GL_SetSwapInterval(cfg.vsync); else SDL_RenderSetVSync(ren, cfg.vsync); }
+    if (strcmp(cfg.shader, old->shader)) { shader_failed = false; shader_due = SDL_GetTicks() + 200; shader_began = 0; }
+    else if (cfg.screen_curve != old->screen_curve) use_shader();
+    lw_hide_crosshair = cfg.hide_crosshair; apply_cursor();
+    save_settings();
 }
 
 /* ================================================================== */
@@ -938,6 +743,12 @@ static void audio_push(bool catching_up)
 /* ================================================================== */
 /* input gathering                                                      */
 /* ================================================================== */
+static void to_pixels(int *x, int *y)      /* from the window's own units */
+{
+    int ww, wh, ow, oh; SDL_GetWindowSize(win, &ww, &wh); out_size(&ow, &oh);
+    if (ww > 0 && wh > 0) { *x = (int)((double)*x * ow / ww); *y = (int)((double)*y * oh / wh); }
+}
+
 static bool window_to_native(int wx, int wy, double *nx, double *ny)
 {
     int ww, wh, ow, oh;
@@ -956,6 +767,7 @@ static void gather_input(double dt)
 {
     const Uint8 *ks = SDL_GetKeyboardState(NULL);
     bool blocked = menu_open || wiz_active() || map_active();
+    if (!ks[held_key]) held_key = SDL_SCANCODE_UNKNOWN;
     ctl.steer_left = !blocked && action_down(ks, A_STEER_LEFT);
     ctl.steer_right = !blocked && action_down(ks, A_STEER_RIGHT);
     ctl.gas = !blocked && action_down(ks, A_GAS);
@@ -975,6 +787,8 @@ static void gather_input(double dt)
 
     /* P1 gun: mouse (a single Sinden in mouse mode moves this cursor too) */
     int mx, my; Uint32 mb = SDL_GetMouseState(&mx, &my);
+    if (!(mb & SDL_BUTTON_LMASK)) held_mouse = false;
+    if (held_mouse) mb &= ~SDL_BUTTON_LMASK;
     double nx, ny;
     bool inside = window_to_native(mx, my, &nx, &ny);
     ctl.gun[0].valid = true;
@@ -1012,12 +826,17 @@ static void gather_input(double dt)
                 window_to_native(pt.x, pt.y, &gx, &gy);
                 ctl.gun[p].x = clampd(gx, xmin, xmax);
                 ctl.gun[p].y = clampd(gy, ymin, ymax);
-                ctl.gun[p].trigger = !blocked && (trig || (p == 1 && action_down(ks, A_P2_FIRE)));
+                ctl.gun[p].trigger = !blocked && ((trig && !held_mouse) || (p == 1 && action_down(ks, A_P2_FIRE)));
                 if (p == 0) ctl.gun[0].trigger = ctl.gun[0].trigger || (!blocked && action_down(ks, A_P1_FIRE));
             }
         }
     }
 #endif
+}
+
+static void test_mode_key(SDL_Scancode sc)
+{
+    for (int i = 0; i < MAX_BIND; i++) if (binds[A_TEST][i] == sc) { ctl.test_mode = !ctl.test_mode; osd("Arcade service menu: %s", ctl.test_mode ? "On" : "Off"); }
 }
 
 /* ================================================================== */
@@ -1026,7 +845,7 @@ static void gather_input(double dt)
 static void draw_overlays(int h)
 {
     int sc = h >= 1400 ? 3 : h >= 800 ? 2 : 1;
-    if (menu_open) draw_menu();
+    if (menu_open) menu_draw();
     if (wiz_active()) {
         const char *ln[8]; char bufs[6][160]; int n = wiz_lines(ln, bufs);
         char live[200]; wiz_live(live, sizeof live);
@@ -1045,7 +864,7 @@ static void draw_overlays(int h)
         draw_text(x0, y0 + 22 * sc, sc, 0xffffff, l2);
     }
     if (paused && !menu_open) draw_text(game_rect.x + 10 * sc, game_rect.y + 10 * sc, sc, 0xffffff, "PAUSED  (P to resume)");
-    if (osd_text[0] && SDL_GetTicks() < osd_until) draw_text(game_rect.x + 10 * sc, game_rect.y + game_rect.h - 26 * sc, sc, 0xffffaa, osd_text);
+    if (osd_now() && !menu_open) draw_text(game_rect.x + 10 * sc, game_rect.y + game_rect.h - 26 * sc, sc, 0xffffaa, osd_text);
     if (cfg.show_fps) {
         char b[128]; snprintf(b, sizeof b, "game %.1f fps  display %.0f fps  %dx %s  %s", fps_game, fps_display, effective_scale(), hdr_on ? (lw_video_gpu() ? "GPU HDR" : "CPU HDR") : lw_video_gpu() ? "GPU" : "CPU", lw_recomp_available() && lw_recomp_enabled ? "68k:recomp" : "68k:interp");
         draw_text(game_rect.x + game_rect.w - (int)strlen(b) * 9 * sc - 8 * sc, game_rect.y + 6 * sc, sc, 0x80ff80, b);
@@ -1121,6 +940,7 @@ static void SDLCALL win_msg_hook(void *ud, void *hwnd, unsigned int msg, Uint64 
 int main(int argc, char **argv)
 {
     (void)argc;
+    menu_init();
     /* base directory = folder of the exe */
     char *bp = SDL_GetBasePath();
     if (bp) { snprintf(base_dir, sizeof base_dir, "%s", bp); SDL_free(bp); }
@@ -1245,31 +1065,30 @@ int main(int argc, char **argv)
                     break;
                 }
                 if (menu_open) {
-                    if (k == SDLK_ESCAPE || k == SDLK_F1) close_menu();
-                    else if (k == SDLK_UP) menu_move(-1);
-                    else if (k == SDLK_DOWN) menu_move(1);
-                    else if (k == SDLK_LEFT) menu_change(menu_sel, -1);
-                    else if (k == SDLK_RIGHT || k == SDLK_RETURN || k == SDLK_SPACE) menu_change(menu_sel, +1);
+                    menu_used = e.key.keysym.scancode;
+                    if (!menu_key(&e.key) && !e.key.repeat) test_mode_key(e.key.keysym.scancode);
+                    menu_used = SDL_SCANCODE_UNKNOWN;
                     break;
                 }
-                if (k == SDLK_ESCAPE) quit = true;
-                else if (k == SDLK_F1) open_menu();
+                if (k == SDLK_ESCAPE) { if (!e.key.repeat) quit = true; }       /* it may still be down from the menu */
+                else if (k == SDLK_F1) { if (!e.key.repeat) menu_show(true); }
                 else if (k == SDLK_p || k == SDLK_PAUSE) paused = !paused;
                 else if (k == SDLK_F3) game_reset();
                 else if (k == SDLK_F5 && !e.key.repeat) save_state();
                 else if (k == SDLK_F7 && !e.key.repeat) load_state();
                 else if (k == SDLK_F6 && !e.key.repeat) { next_slot((e.key.keysym.mod & KMOD_SHIFT) ? -1 : 1); save_settings(); }
-                else if (!e.key.repeat) {
-                    for (int i = 0; i < MAX_BIND; i++) if (binds[A_TEST][i] == e.key.keysym.scancode) {
-                        ctl.test_mode = !ctl.test_mode; osd("Service / test mode %s", ctl.test_mode ? "ON" : "OFF");
-                    }
-                }
+                else if (!e.key.repeat) test_mode_key(e.key.keysym.scancode);
                 break;
             }
+            case SDL_MOUSEBUTTONDOWN:
+                if (menu_open && e.button.button == SDL_BUTTON_LEFT) { int x = e.button.x, y = e.button.y; to_pixels(&x, &y); menu_click(x, y); }
+                break;
+            case SDL_MOUSEWHEEL: if (menu_open) menu_scroll(-e.wheel.y); break;
             default: break;
             }
         }
 
+        menu_pad();
         sync_hdr();
         if (quit && use_gl && (!glctx || lwgl_lost())) break;
         if (use_gl && !glctx) {                         /* the graphics driver is still restarting */

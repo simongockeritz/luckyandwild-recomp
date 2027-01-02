@@ -12,7 +12,7 @@ This project stands on other people's work. Please keep these notices with any c
 | Menu font (`src/font.h`) | Rasterised from DejaVu Sans Mono Bold | Bitstream Vera / DejaVu licence: `third_party/LICENSE-DejaVu-fonts.txt` |
 | 6809 sound CPU and M740 I/O CPU cores, renderer, recompiler, frontend | Written for this project | BSD-3-Clause (this project's licence) |
 
-The HDR options in the F1 menu are modelled on those of GunRun by deaconblue5
+The F1 menu with its tabs and the HDR options are modelled on those of GunRun by deaconblue5
 (github.com/deaconblue5/GunRun, GPL-3.0). None of its code is used here.
 
 SDL2 (libsdl.org, zlib licence: `third_party/LICENSE-SDL2.txt`) and the w64devkit compiler
